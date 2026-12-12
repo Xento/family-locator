@@ -73,6 +73,7 @@ from .findmy_service import FindMyService
 from .i18n import from_accept_language
 from .page import render_page
 from .live import LiveLeases
+from .follow import FOLLOW_TST, FollowSync, is_follow
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,6 +106,7 @@ class FamilyLocator:
         self._pending: dict[str, list[dict[str, Any]]] = {}
         self.watch_until: dict[str, float] = {}  # fixed-duration service/API watches
         self.live_leases = LiveLeases()
+        self._follow_sync: dict[str, FollowSync] = {}
         self._live_requested: dict[str, float] = {}
         self._live_retry: dict[str, float] = {}
         self._reported_mode: dict[str, tuple[int, int]] = {}
@@ -568,6 +570,7 @@ class FamilyLocator:
             await self.findmy.async_stop(mid)
         self._clear_watches(mid)
         self._pending.pop(mid, None)
+        self._follow_sync.pop(mid, None)
         m = self.members.pop(mid)
         webhook.async_unregister(self.hass, m["webhook_id"])
         await self._delete_cloudhook(m["webhook_id"])
@@ -602,6 +605,9 @@ class FamilyLocator:
             m["webhook_id"] = secrets.token_hex(24)
             m["connected"] = False
             self._register_member_hook(mid, m)
+        self._follow_sync.pop(mid, None)
+        m.pop("follow_sent_radius", None)  # legacy delivery marker is not a confirmation
+        m["follow_setup_managed"] = self.tracking_options["live_follow_setup"]
         # A fresh end-to-end key with every link. It travels only in the link's #fragment, which
         # browsers never send to a server, so no relay (Nabu Casa, Cloudflare) ever sees it.
         m["enc_key"] = new_key()
@@ -653,12 +659,9 @@ class FamilyLocator:
             return web.Response(text=render_page(None, None, ua, lang=lang), content_type="text/html")
         m = self.members[inv["member"]]
         url = await self.async_public_url(m["webhook_id"])
-        cfg = self.owntracks_config(m, url)
-        if self.tracking_options["live_follow_setup"] and (
-            "iPhone" in ua or "iPad" in ua or "iPod" in ua or m.get("platform") == "ios"
-        ):
-            cfg["waypoints"] = [w for w in cfg["waypoints"] if w["desc"] != "+follow"]
-            cfg["waypoints"].append(self._follow_waypoint())
+        platform = ("ios" if any(k in ua for k in ("iPhone", "iPad", "iPod"))
+                    else "android" if "Android" in ua else m.get("platform"))
+        cfg = self.owntracks_config(m, url, platform)
         raw = json.dumps(cfg, separators=(",", ":")).encode()
         # OwnTracks wants standard, padded Base64, URL-encoded (+ / = must survive the query string).
         # The page adds the encryption key from the link's #fragment before building its own link.
@@ -689,10 +692,16 @@ class FamilyLocator:
             "lat": point["lat"] if point else self.hass.config.latitude,
             "lon": point["lon"] if point else self.hass.config.longitude,
             "rad": self.tracking_options["live_follow_radius"],
-            "tst": 1_720_000_001,  # outside the range of generated HA zone IDs
+            "tst": FOLLOW_TST,  # outside the range of generated HA zone IDs
         }
 
-    def owntracks_config(self, m: dict[str, Any], url: str) -> dict[str, Any]:
+    def _manage_follow(self, m: dict[str, Any]) -> bool:
+        o = self.tracking_options
+        return (m.get("platform") == "ios" and self.is_owntracks(m)
+                and (o["live_follow_existing"] or
+                     (o["live_follow_setup"] and m.get("follow_setup_managed"))))
+
+    def owntracks_config(self, m: dict[str, Any], url: str, platform: str | None = None) -> dict[str, Any]:
         cfg = {
             "_type": "configuration",
             "mode": 3,                      # HTTP
@@ -714,6 +723,10 @@ class FamilyLocator:
             "waypoints": self._waypoints(),
             **SIGNIFICANT_CFG,
         }
+        actual_platform = platform if platform is not None else m.get("platform")
+        if self.tracking_options["live_follow_setup"] and actual_platform == "ios":
+            cfg["waypoints"] = [w for w in cfg["waypoints"] if not is_follow(w["desc"])]
+            cfg["waypoints"].append(self._follow_waypoint())
         return cfg
 
     # ---------- incoming locations ----------
@@ -753,6 +766,8 @@ class FamilyLocator:
             m["platform"] = "ios" if ("iOS" in ua or "Darwin" in ua or "CFNetwork" in ua) else ("android" if "ndroid" in ua else None)
 
         changed = False
+        fresh_location = False
+        follow_commands = []
         for msg in msgs:
             if not isinstance(msg, dict):
                 continue
@@ -771,21 +786,21 @@ class FamilyLocator:
                         if now - self._live_retry.get(mid, 0) >= 15:
                             self._live_retry[mid] = now
                             self._set_mode(mid, MODE_MOVE, force=True)
-                    if (m.get("platform") == "ios" and self.tracking_options["live_follow_existing"]
-                            and m.get("follow_sent_radius") != self.tracking_options["live_follow_radius"]):
-                        point = self.last.get(mid)
-                        if point is not None:
-                            q = self._pending.setdefault(mid, [])
-                            q.append({"_type": "cmd", "action": "setWaypoints",
-                                      "waypoints": {"_type": "waypoints", "waypoints": [self._follow_waypoint(point)]}})
-                            m["follow_sent_radius"] = self.tracking_options["live_follow_radius"]
-                            changed = True
+                    fresh_location = True
                 if (self.tracking_options["tracking_zone_exit"] and t == "transition"
                         and msg.get("event") == "leave"
                         and _fresh_event(msg, int(time.time()), self.last.get(mid))):
                     # Leaving a place usually means a trip is starting: go live right away.
                     # The command rides back on this same reply, so iPhones switch instantly.
                     self._set_mode(mid, MODE_MOVE)
+            elif t == "waypoints" and self._manage_follow(m):
+                sync = self._follow_sync.get(mid)
+                if sync is not None:
+                    point = self.last.get(mid)
+                    command = sync.receive(msg.get("waypoints"), self._follow_waypoint(point), time.time())
+                    if command:
+                        follow_commands.append(command)
+                    changed = True
             elif t == "status":
                 m["device_status"] = msg
                 if not m.get("platform"):
@@ -802,6 +817,13 @@ class FamilyLocator:
             await self._save()
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         out = self._reply(mid)
+        if self._manage_follow(m):
+            if fresh_location and not follow_commands:
+                sync = self._follow_sync.setdefault(mid, FollowSync())
+                command = sync.request(time.time())
+                if command:
+                    follow_commands.append(command)
+            out.extend(follow_commands)
         if self._watching(mid):
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         if out and key and m.get("enc_on"):
@@ -1078,6 +1100,8 @@ class FamilyLocator:
             "connected": m.get("connected", False), "mode": "move" if m.get("mode") == MODE_MOVE else "battery_saver",
             "watching": self._watching(mid),
             "live_phase": self.live_phase(mid),
+            "follow_sync": (self._follow_sync[mid].state if mid in self._follow_sync
+                            else "pending") if self._manage_follow(m) else "disabled",
             "live_stale_seconds": self.tracking_options["live_stale_seconds"],
             "invite_pending": any(i["member"] == mid for i in self.data["invites"].values()),
             "encrypted": bool(m.get("enc_on")) and self.is_owntracks(m),
