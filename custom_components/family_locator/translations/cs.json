@@ -18,9 +18,15 @@
         "data": {
           "retention_days": "Uchovávat historii polohy po dobu (dny)",
           "move_speed_mph": "Přepnout telefony na živé sledování nad touto rychlostí (mph; 15 mph je asi 24 km/h)",
-          "crash_check": "Kontrola nehody (po možné nehodě se zeptá „Jsi v pořádku?“ a pak upozorní rodinu)"
+          "crash_check": "Kontrola nehody (po možné nehodě se zeptá „Jsi v pořádku?“ a pak upozorní rodinu)",
+          "owntracks_custom_config": "Additional OwnTracks configuration (JSON)",
+          "owntracks_custom_remote": "Send custom configuration to existing encrypted OwnTracks devices",
+          "owntracks_custom_revision": "Custom configuration revision (increase to resend)"
         }
       }
+    },
+    "error": {
+      "invalid_owntracks_custom": "Invalid JSON configuration, protected setting or invalid HTTP header. See documentation."
     }
   },
   "services": {

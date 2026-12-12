@@ -18,9 +18,15 @@
         "data": {
           "retention_days": "Behold posisjonshistorikk i (dager)",
           "move_speed_mph": "Bytt telefoner til livesporing over denne hastigheten (mph; 15 mph er omtrent 24 km/t)",
-          "crash_check": "Ulykkessjekk (spør «Går det bra?» etter en mulig ulykke og varsler deretter familien)"
+          "crash_check": "Ulykkessjekk (spør «Går det bra?» etter en mulig ulykke og varsler deretter familien)",
+          "owntracks_custom_config": "Additional OwnTracks configuration (JSON)",
+          "owntracks_custom_remote": "Send custom configuration to existing encrypted OwnTracks devices",
+          "owntracks_custom_revision": "Custom configuration revision (increase to resend)"
         }
       }
+    },
+    "error": {
+      "invalid_owntracks_custom": "Invalid JSON configuration, protected setting or invalid HTTP header. See documentation."
     }
   },
   "services": {

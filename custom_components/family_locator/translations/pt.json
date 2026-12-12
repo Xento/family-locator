@@ -18,9 +18,15 @@
         "data": {
           "retention_days": "Manter o histórico de localização por (dias)",
           "move_speed_mph": "Mudar os celulares para acompanhamento ao vivo acima desta velocidade (mph; 15 mph são cerca de 24 km/h)",
-          "crash_check": "Verificação de acidente (pergunta \"Você está bem?\" após um possível acidente e depois alerta a família)"
+          "crash_check": "Verificação de acidente (pergunta \"Você está bem?\" após um possível acidente e depois alerta a família)",
+          "owntracks_custom_config": "Additional OwnTracks configuration (JSON)",
+          "owntracks_custom_remote": "Send custom configuration to existing encrypted OwnTracks devices",
+          "owntracks_custom_revision": "Custom configuration revision (increase to resend)"
         }
       }
+    },
+    "error": {
+      "invalid_owntracks_custom": "Invalid JSON configuration, protected setting or invalid HTTP header. See documentation."
     }
   },
   "services": {

@@ -18,9 +18,15 @@
         "data": {
           "retention_days": "Locatiegeschiedenis bewaren (dagen)",
           "move_speed_mph": "Telefoons boven deze snelheid op live volgen zetten (mph; 15 mph is ongeveer 24 km/h)",
-          "crash_check": "Ongevalscontrole (vraagt \"Gaat het goed?\" na een mogelijk ongeval en waarschuwt daarna de familie)"
+          "crash_check": "Ongevalscontrole (vraagt \"Gaat het goed?\" na een mogelijk ongeval en waarschuwt daarna de familie)",
+          "owntracks_custom_config": "Additional OwnTracks configuration (JSON)",
+          "owntracks_custom_remote": "Send custom configuration to existing encrypted OwnTracks devices",
+          "owntracks_custom_revision": "Custom configuration revision (increase to resend)"
         }
       }
+    },
+    "error": {
+      "invalid_owntracks_custom": "Invalid JSON configuration, protected setting or invalid HTTP header. See documentation."
     }
   },
   "services": {

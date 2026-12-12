@@ -36,6 +36,9 @@ from .access import async_grandfather
 from .const import (
     BACKFILL_SECONDS,
     CONF_CRASH_CHECK,
+    CONF_OWNTRACKS_CUSTOM,
+    CONF_OWNTRACKS_CUSTOM_REMOTE,
+    CONF_OWNTRACKS_CUSTOM_REVISION,
     CONF_MOVE_SPEED_MPH,
     CONF_RETENTION_DAYS,
     DB_DIR,
@@ -72,6 +75,7 @@ from .db import PointDB
 from .findmy_service import FindMyService
 from .i18n import from_accept_language
 from .page import render_page
+from .custom_config import custom_revision, resolve_custom_config, fresh_custom_report
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -575,6 +579,7 @@ class FamilyLocator:
         # browsers never send to a server, so no relay (Nabu Casa, Cloudflare) ever sees it.
         m["enc_key"] = new_key()
         m["enc_on"] = False
+        m.pop("custom_config_offered", None)
         token = secrets.token_urlsafe(18)
         inv = {"member": mid, "created": int(time.time()), "expires": int(time.time() + hours * 3600), "used": False}
         if findmy_backup and self.findmy:
@@ -622,7 +627,9 @@ class FamilyLocator:
             return web.Response(text=render_page(None, None, ua, lang=lang), content_type="text/html")
         m = self.members[inv["member"]]
         url = await self.async_public_url(m["webhook_id"])
-        cfg = self.owntracks_config(m, url)
+        platform = ("ios" if any(s in ua for s in ("iPhone", "iPad", "iPod"))
+                    else "android" if "Android" in ua else m.get("platform"))
+        cfg = self.owntracks_config(m, url, platform)
         raw = json.dumps(cfg, separators=(",", ":")).encode()
         # OwnTracks wants standard, padded Base64, URL-encoded (+ / = must survive the query string).
         # The page adds the encryption key from the link's #fragment before building its own link.
@@ -630,7 +637,8 @@ class FamilyLocator:
         fm_url = None
         if inv.get("fm") and self.findmy and inv["fm"] in self.findmy.links:
             fm_url = await self.findmy.async_link_url(inv["fm"])
-        return web.Response(text=render_page(m, link, ua, cfg, lang, fm_url), content_type="text/html")
+        return web.Response(text=render_page(m, link, ua, cfg, lang, fm_url), content_type="text/html",
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     def _waypoints(self) -> list[dict[str, Any]]:
         out = []
@@ -647,7 +655,33 @@ class FamilyLocator:
             })
         return out
 
-    def owntracks_config(self, m: dict[str, Any], url: str) -> dict[str, Any]:
+    def _custom_config(self, m: dict[str, Any], platform: str | None = None) -> dict[str, Any]:
+        try:
+            return resolve_custom_config(
+                self.entry.options.get(CONF_OWNTRACKS_CUSTOM, ""), m["id"],
+                platform if platform is not None else m.get("platform"),
+            )
+        except (ValueError, RecursionError, UnicodeError):
+            # Never include raw configuration or credentials in logs.
+            _LOGGER.warning("Invalid custom OwnTracks configuration; ignoring overlay")
+            return {}
+
+    def _custom_remote_command(self, m: dict[str, Any]) -> dict[str, Any] | None:
+        if not self.entry.options.get(CONF_OWNTRACKS_CUSTOM_REMOTE, False):
+            return None
+        if not m.get("enc_on") or not self.is_owntracks(m):
+            return None
+        cfg = self._custom_config(m)
+        if not cfg:
+            return None
+        rev = custom_revision(cfg, self.entry.options.get(CONF_OWNTRACKS_CUSTOM_REVISION, 1))
+        if m.get("custom_config_offered") == rev:
+            return None
+        m["custom_config_offered"] = rev
+        return {"_type": "cmd", "action": "setConfiguration",
+                "configuration": {"_type": "configuration", **cfg}}
+
+    def owntracks_config(self, m: dict[str, Any], url: str, platform: str | None = None) -> dict[str, Any]:
         cfg = {
             "_type": "configuration",
             "mode": 3,                      # HTTP
@@ -669,6 +703,8 @@ class FamilyLocator:
             "waypoints": self._waypoints(),
             **SIGNIFICANT_CFG,
         }
+        # The validator rejects settings owned by Family Locator.
+        cfg.update(self._custom_config(m, platform))
         return cfg
 
     # ---------- incoming locations ----------
@@ -708,6 +744,7 @@ class FamilyLocator:
             m["platform"] = "ios" if ("iOS" in ua or "Darwin" in ua or "CFNetwork" in ua) else ("android" if "ndroid" in ua else None)
 
         changed = False
+        custom_ready = False
         for msg in msgs:
             if not isinstance(msg, dict):
                 continue
@@ -717,6 +754,8 @@ class FamilyLocator:
                     continue  # someone switched this person to another tracker; the OwnTracks phone is ignored
                 if await self._add_point(mid, msg):
                     changed = True
+                if t == "location" and fresh_custom_report(msg, int(time.time()), self.last.get(mid), BACKFILL_SECONDS):
+                    custom_ready = True
                 if t == "transition" and msg.get("event") == "leave" and int(time.time()) - int(msg.get("tst") or 0) < BACKFILL_SECONDS:
                     # Leaving a place usually means a trip is starting: go live right away.
                     # The command rides back on this same reply, so iPhones switch instantly.
@@ -737,6 +776,10 @@ class FamilyLocator:
             await self._save()
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         out = self._reply(mid)
+        # Separate from queued tracking changes, so mode switches cannot discard the overlay.
+        if custom_ready and key and (custom := self._custom_remote_command(m)):
+            out.append(custom)
+            await self._save()
         if out and key and m.get("enc_on"):
             out = [{"_type": "encrypted", "data": encrypt_payload(key, json.dumps(out, separators=(",", ":")))}]
         return web.json_response(out)
