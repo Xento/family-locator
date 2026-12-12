@@ -16,6 +16,7 @@ PROTECTED = frozenset(k.casefold() for k in (
     "ignoreStaleLocations", "ignoreInaccurateLocations", "extendedData",
     "pubExtendedData", "tls", "tlsAllowInvalidCerts", "allowInvalidCerts",
     "tlsCaCrt", "tlsClientCrt", "tlsClientCrtPassword", "pubTopicBase",
+    "clientpkcs", "passphrase", "allowinvalidcerts",
     "allowConfigurationByURIAndConfigFile", "allowIntentControl", "intentAuthKey",
     "locked", "cleanSession", "clientId", "ws", "mqttProtocolLevel",
 ))

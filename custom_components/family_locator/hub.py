@@ -39,6 +39,12 @@ from .const import (
     CONF_OWNTRACKS_CUSTOM,
     CONF_OWNTRACKS_CUSTOM_REMOTE,
     CONF_OWNTRACKS_CUSTOM_REVISION,
+    CONF_PROXY_AUTH_MODE,
+    CONF_PROXY_AUTH_USER,
+    CONF_PROXY_AUTH_PASSWORD,
+    CONF_PROXY_AUTH_HEADERS,
+    CONF_PROXY_AUTH_MEMBERS,
+    CONF_PROXY_AUTH_REMOTE,
     CONF_MOVE_SPEED_MPH,
     CONF_RETENTION_DAYS,
     DB_DIR,
@@ -76,6 +82,7 @@ from .findmy_service import FindMyService
 from .i18n import from_accept_language
 from .page import render_page
 from .custom_config import custom_revision, resolve_custom_config, fresh_custom_report
+from .proxy_auth import resolve_auth, auth_config, merge_proxy_auth, require_https
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -580,6 +587,7 @@ class FamilyLocator:
         m["enc_key"] = new_key()
         m["enc_on"] = False
         m.pop("custom_config_offered", None)
+        m.pop("proxy_auth_offered", None)
         token = secrets.token_urlsafe(18)
         inv = {"member": mid, "created": int(time.time()), "expires": int(time.time() + hours * 3600), "used": False}
         if findmy_backup and self.findmy:
@@ -629,7 +637,12 @@ class FamilyLocator:
         url = await self.async_public_url(m["webhook_id"])
         platform = ("ios" if any(s in ua for s in ("iPhone", "iPad", "iPod"))
                     else "android" if "Android" in ua else m.get("platform"))
-        cfg = self.owntracks_config(m, url, platform)
+        try:
+            profile = self._proxy_profile(m)
+            cfg = self.owntracks_config(m, url, platform)
+        except (ValueError, RecursionError, UnicodeError):
+            return web.Response(text="OwnTracks authentication is not supported for this device or endpoint. Contact your administrator.",
+                                status=400, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         raw = json.dumps(cfg, separators=(",", ":")).encode()
         # OwnTracks wants standard, padded Base64, URL-encoded (+ / = must survive the query string).
         # The page adds the encryption key from the link's #fragment before building its own link.
@@ -637,7 +650,8 @@ class FamilyLocator:
         fm_url = None
         if inv.get("fm") and self.findmy and inv["fm"] in self.findmy.links:
             fm_url = await self.findmy.async_link_url(inv["fm"])
-        return web.Response(text=render_page(m, link, ua, cfg, lang, fm_url), content_type="text/html",
+        return web.Response(text=render_page(m, link, ua, cfg, lang, fm_url,
+                                             android_mtls=profile["mode"] == "mtls"), content_type="text/html",
                             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     def _waypoints(self) -> list[dict[str, Any]]:
@@ -666,12 +680,50 @@ class FamilyLocator:
             _LOGGER.warning("Invalid custom OwnTracks configuration; ignoring overlay")
             return {}
 
+    def _proxy_profile(self, m: dict[str, Any]) -> dict[str, Any]:
+        o = self.entry.options
+        return resolve_auth({
+            "mode": o.get(CONF_PROXY_AUTH_MODE, "unchanged"),
+            "username": o.get(CONF_PROXY_AUTH_USER, ""),
+            "password": o.get(CONF_PROXY_AUTH_PASSWORD, ""),
+            "headers": o.get(CONF_PROXY_AUTH_HEADERS, ""),
+        }, o.get(CONF_PROXY_AUTH_MEMBERS, ""), m["id"])
+
+    async def _proxy_remote_command(self, m: dict[str, Any]) -> dict[str, Any] | None:
+        if not self.entry.options.get(CONF_PROXY_AUTH_REMOTE, False):
+            return None
+        if not m.get("enc_on") or not self.is_owntracks(m):
+            return None
+        try:
+            profile = self._proxy_profile(m)
+            platform = m.get("platform")
+            if platform not in ("ios", "android") or profile["mode"] == "mtls":
+                return None  # mTLS requires local certificate selection
+            if profile["mode"] == "unchanged":
+                custom = self._custom_config(m)
+                if "httpHeaders" not in custom:
+                    return None
+                cfg = {"httpHeaders": custom["httpHeaders"]}
+            else:
+                cfg = auth_config(profile, m["id"], platform)
+            require_https(await self.async_public_url(m["webhook_id"]))
+        except (ValueError, RecursionError, UnicodeError, NoURLAvailableError):
+            return None
+        rev = custom_revision(cfg, self.entry.options.get(CONF_OWNTRACKS_CUSTOM_REVISION, 1))
+        if m.get("proxy_auth_offered") == rev:
+            return None
+        m["proxy_auth_offered"] = rev
+        return {"_type": "cmd", "action": "setConfiguration",
+                "configuration": {"_type": "configuration", **cfg}}
+
     def _custom_remote_command(self, m: dict[str, Any]) -> dict[str, Any] | None:
         if not self.entry.options.get(CONF_OWNTRACKS_CUSTOM_REMOTE, False):
             return None
         if not m.get("enc_on") or not self.is_owntracks(m):
             return None
         cfg = self._custom_config(m)
+        # HTTP credentials require separate explicit consent for existing devices.
+        cfg.pop("httpHeaders", None)
         if not cfg:
             return None
         rev = custom_revision(cfg, self.entry.options.get(CONF_OWNTRACKS_CUSTOM_REVISION, 1))
@@ -704,7 +756,9 @@ class FamilyLocator:
             **SIGNIFICANT_CFG,
         }
         # The validator rejects settings owned by Family Locator.
-        cfg.update(self._custom_config(m, platform))
+        actual_platform = platform if platform is not None else m.get("platform")
+        cfg.update(merge_proxy_auth(self._custom_config(m, actual_platform),
+                                    self._proxy_profile(m), m["id"], actual_platform, url))
         return cfg
 
     # ---------- incoming locations ----------
@@ -720,6 +774,7 @@ class FamilyLocator:
         msgs = body if isinstance(body, list) else [body]
         key = m.get("enc_key")
         clear: list[Any] = []
+        authenticated: set[int] = set()
         for msg in msgs:
             if isinstance(msg, dict) and msg.get("_type") == "encrypted":
                 if not key:
@@ -732,7 +787,9 @@ class FamilyLocator:
                 if not m.get("enc_on"):
                     m["enc_on"] = True
                     await self._save()
-                clear.extend(inner if isinstance(inner, list) else [inner])
+                decoded = inner if isinstance(inner, list) else [inner]
+                authenticated.update(id(item) for item in decoded if isinstance(item, dict))
+                clear.extend(decoded)
             elif m.get("enc_on"):
                 # This phone encrypts. Refuse anything unencrypted in its name.
                 _LOGGER.warning("Family Locator: ignored an unencrypted message for %s", mid)
@@ -754,7 +811,8 @@ class FamilyLocator:
                     continue  # someone switched this person to another tracker; the OwnTracks phone is ignored
                 if await self._add_point(mid, msg):
                     changed = True
-                if t == "location" and fresh_custom_report(msg, int(time.time()), self.last.get(mid), BACKFILL_SECONDS):
+                if (t == "location" and id(msg) in authenticated
+                        and fresh_custom_report(msg, int(time.time()), self.last.get(mid), BACKFILL_SECONDS)):
                     custom_ready = True
                 if t == "transition" and msg.get("event") == "leave" and int(time.time()) - int(msg.get("tst") or 0) < BACKFILL_SECONDS:
                     # Leaving a place usually means a trip is starting: go live right away.
@@ -777,9 +835,16 @@ class FamilyLocator:
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         out = self._reply(mid)
         # Separate from queued tracking changes, so mode switches cannot discard the overlay.
-        if custom_ready and key and (custom := self._custom_remote_command(m)):
-            out.append(custom)
-            await self._save()
+        if custom_ready and key:
+            custom = self._custom_remote_command(m)
+            proxy = await self._proxy_remote_command(m)
+            # Apply authentication last, after ordinary tracking commands.
+            if custom:
+                out.append(custom)
+            if proxy:
+                out.append(proxy)
+            if custom or proxy:
+                await self._save()
         if out and key and m.get("enc_on"):
             out = [{"_type": "encrypted", "data": encrypt_payload(key, json.dumps(out, separators=(",", ":")))}]
         return web.json_response(out)

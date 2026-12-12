@@ -21,12 +21,19 @@
           "crash_check": "Vérification d'accident (demande « Tout va bien ? » après un possible accident, puis alerte la famille)",
           "owntracks_custom_config": "Additional OwnTracks configuration (JSON)",
           "owntracks_custom_remote": "Send custom configuration to existing encrypted OwnTracks devices",
-          "owntracks_custom_revision": "Custom configuration revision (increase to resend)"
+          "owntracks_custom_revision": "Custom configuration revision (increase to resend)",
+          "proxy_auth_mode": "Reverse-proxy authentication",
+          "proxy_auth_user": "Basic Auth username",
+          "proxy_auth_password": "Basic Auth password",
+          "proxy_auth_headers": "HTTP headers (iOS, one per line)",
+          "proxy_auth_members": "Per-member authentication overrides (JSON)",
+          "proxy_auth_remote": "Send authentication changes to existing encrypted phones (may disconnect them)"
         }
       }
     },
     "error": {
-      "invalid_owntracks_custom": "Invalid JSON configuration, protected setting or invalid HTTP header. See documentation."
+      "invalid_owntracks_custom": "Invalid JSON configuration, protected setting or invalid HTTP header. See documentation.",
+      "invalid_proxy_auth": "Invalid authentication profile. Check username, password, headers and member JSON."
     }
   },
   "services": {
@@ -52,6 +59,17 @@
           "name": "Membre",
           "description": "Identifiant du membre Family Locator"
         }
+      }
+    }
+  },
+  "selector": {
+    "proxy_auth_mode": {
+      "options": {
+        "unchanged": "Unchanged / custom JSON",
+        "none": "No proxy authentication",
+        "basic": "HTTP Basic Auth",
+        "headers": "HTTP headers (iOS)",
+        "mtls": "Client certificate (Android, manual selection)"
       }
     }
   }
