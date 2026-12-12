@@ -36,6 +36,9 @@ from .access import async_grandfather
 from .const import (
     BACKFILL_SECONDS,
     CONF_CRASH_CHECK,
+    CONF_OWNTRACKS_CUSTOM,
+    CONF_OWNTRACKS_CUSTOM_REMOTE,
+    CONF_OWNTRACKS_CUSTOM_REVISION,
     CONF_MOVE_SPEED_MPH,
     CONF_RETENTION_DAYS,
     DB_DIR,
@@ -73,6 +76,7 @@ from .findmy_service import FindMyService
 from .i18n import from_accept_language
 from .page import render_page
 from .live import LiveLeases
+from .custom_config import custom_revision, resolve_custom_config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -594,6 +598,7 @@ class FamilyLocator:
             self._clear_watches(mid)
             self._pending.pop(mid, None)
             m.pop("follow_sent_radius", None)
+            m.pop("custom_config_offered", None)
             m["mode"] = MODE_SIGNIFICANT
             m["platform"] = None
             # New phone / reinstall: issue a fresh secret so the old one stops working.
@@ -653,10 +658,10 @@ class FamilyLocator:
             return web.Response(text=render_page(None, None, ua, lang=lang), content_type="text/html")
         m = self.members[inv["member"]]
         url = await self.async_public_url(m["webhook_id"])
-        cfg = self.owntracks_config(m, url)
-        if self.tracking_options["live_follow_setup"] and (
-            "iPhone" in ua or "iPad" in ua or "iPod" in ua or m.get("platform") == "ios"
-        ):
+        platform = ("ios" if any(s in ua for s in ("iPhone", "iPad", "iPod"))
+                    else "android" if "Android" in ua else m.get("platform"))
+        cfg = self.owntracks_config(m, url, platform)
+        if self.tracking_options["live_follow_setup"] and platform == "ios":
             cfg["waypoints"] = [w for w in cfg["waypoints"] if w["desc"] != "+follow"]
             cfg["waypoints"].append(self._follow_waypoint())
         raw = json.dumps(cfg, separators=(",", ":")).encode()
@@ -666,7 +671,8 @@ class FamilyLocator:
         fm_url = None
         if inv.get("fm") and self.findmy and inv["fm"] in self.findmy.links:
             fm_url = await self.findmy.async_link_url(inv["fm"])
-        return web.Response(text=render_page(m, link, ua, cfg, lang, fm_url), content_type="text/html")
+        return web.Response(text=render_page(m, link, ua, cfg, lang, fm_url), content_type="text/html",
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     def _waypoints(self) -> list[dict[str, Any]]:
         out = []
@@ -692,7 +698,33 @@ class FamilyLocator:
             "tst": 1_720_000_001,  # outside the range of generated HA zone IDs
         }
 
-    def owntracks_config(self, m: dict[str, Any], url: str) -> dict[str, Any]:
+    def _custom_config(self, m: dict[str, Any], platform: str | None = None) -> dict[str, Any]:
+        try:
+            return resolve_custom_config(
+                self.entry.options.get(CONF_OWNTRACKS_CUSTOM, ""), m["id"],
+                platform if platform is not None else m.get("platform"),
+            )
+        except (ValueError, RecursionError, UnicodeError):
+            # Never include raw configuration or credentials in logs.
+            _LOGGER.warning("Invalid custom OwnTracks configuration; ignoring overlay")
+            return {}
+
+    def _custom_remote_command(self, m: dict[str, Any]) -> dict[str, Any] | None:
+        if not self.entry.options.get(CONF_OWNTRACKS_CUSTOM_REMOTE, False):
+            return None
+        if not m.get("enc_on") or not self.is_owntracks(m):
+            return None
+        cfg = self._custom_config(m)
+        if not cfg:
+            return None
+        rev = custom_revision(cfg, self.entry.options.get(CONF_OWNTRACKS_CUSTOM_REVISION, 1))
+        if m.get("custom_config_offered") == rev:
+            return None
+        m["custom_config_offered"] = rev
+        return {"_type": "cmd", "action": "setConfiguration",
+                "configuration": {"_type": "configuration", **cfg}}
+
+    def owntracks_config(self, m: dict[str, Any], url: str, platform: str | None = None) -> dict[str, Any]:
         cfg = {
             "_type": "configuration",
             "mode": 3,                      # HTTP
@@ -714,6 +746,8 @@ class FamilyLocator:
             "waypoints": self._waypoints(),
             **SIGNIFICANT_CFG,
         }
+        # The validator rejects settings owned by Family Locator.
+        cfg.update(self._custom_config(m, platform))
         return cfg
 
     # ---------- incoming locations ----------
@@ -753,6 +787,7 @@ class FamilyLocator:
             m["platform"] = "ios" if ("iOS" in ua or "Darwin" in ua or "CFNetwork" in ua) else ("android" if "ndroid" in ua else None)
 
         changed = False
+        custom_ready = False
         for msg in msgs:
             if not isinstance(msg, dict):
                 continue
@@ -763,6 +798,7 @@ class FamilyLocator:
                 if await self._add_point(mid, msg):
                     changed = True
                 if t == "location" and _fresh_event(msg, int(time.time()), self.last.get(mid)):
+                    custom_ready = True
                     mode = msg.get("m")
                     if type(mode) is int and mode in (-1, 0, 1, 2):
                         self._reported_mode[mid] = (mode, int(msg["tst"]))
@@ -802,6 +838,11 @@ class FamilyLocator:
             await self._save()
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         out = self._reply(mid)
+        # Separate from tracking commands, so mode switches cannot discard the overlay.
+        # Only send to a phone that has actually supplied an encrypted location report.
+        if custom_ready and (custom := self._custom_remote_command(m)):
+            out.append(custom)
+            await self._save()
         if self._watching(mid):
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         if out and key and m.get("enc_on"):
