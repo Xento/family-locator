@@ -77,6 +77,8 @@ class MemberTracker(TrackerEntity):
             "status": info["status"],
             "mode": info["mode"],
             "watching": info["watching"],
+            "live_phase": info["live_phase"],
+            "live_stale_seconds": info["live_stale_seconds"],
             "platform": info.get("platform"),
             "connected": info["connected"],
         }

@@ -1,0 +1,11 @@
+# Continuous live follow
+
+Selecting a person opens a renewable session. The visible card renews every 25 seconds; the server expires the session after 90 seconds without renewal (housekeeping runs every 30 seconds). Closing, hiding or leaving the card releases its lease. Other observers and fixed-duration automation watches remain independent. Once no watch is active, ordinary motion-based tracking resumes. Existing permissions apply on every renewal.
+
+Options are in Settings > Devices & services > Family Locator > Configure. New iPhone setup links include a +follow region (100 m by default); existing iPhones can opt into a one-time remote setWaypoints update by enabling the corresponding option. That update can replace a manually configured +follow region with the same name; other regions are not cleared. Disabling the option does not delete the region. The radius is configurable. Move intervals apply only during live watches; Android uses its own interval. The actual GPS fix age, rather than sensor check-in age, is shown. OwnTracks m=2 confirms Move mode on a fresh report; older apps or Android may omit m, so the state remains unconfirmed. 
+
+Optional Companion app push requests apply only to an explicitly selected HA mobile_app tracker, not an OwnTracks device. Requests are throttled to one per minute while the location is stale. OwnTracks remains an independent source. No GPS fix is invented. HTTP commands can only travel in a response to an incoming report; iOS can still suspend the app. MQTT migration, mixing Companion/OwnTracks fixes and marker interpolation are not implemented. Existing camera easing remains.
+
+Test with two separate browser tabs, close one, then the other; verify the tracker returns to ordinary tracking after the final lease ends. Test with screen locked, a stationary iPhone, a drive, no network, an Android phone, and a user without watch permission.
+
+The normal iOS adapt setting is not overwritten; a phone reporting a different mode during a watch is asked to return to Move (throttled). On restart the server clears prior live overrides and restores normal tracking, then a still-open browser renews its lease. The stop/renew timers are fixed safety limits rather than user settings. Historical trails are refreshed separately from live pins.

@@ -2,7 +2,7 @@
 // custom:people-map-card -> live family map (Map / Satellite / 3D), trips, alerts, saved places, phones
 (() => {
   const ML_VER = '4.7.1';
-  const CARD_VER = '2.14.1';
+  const CARD_VER = '2.15.1-live';
   // Served by the integration itself (no CDN): works without internet access to unpkg and can't be swapped out.
   const ML_JS = `/family_locator_static/maplibre-gl.js?v=${ML_VER}`;
   const ML_CSS = `/family_locator_static/maplibre-gl.css?v=${ML_VER}`;
@@ -691,6 +691,8 @@
 
   class PeopleMapCard extends HTMLElement {
     setConfig(c) {
+      this._stopWatch();
+      this._follow = false;
       this._config = Object.assign({ hours: 24 }, c || {});
       this._hours = Number(this._config.hours) || 24;
       let m = null;
@@ -730,6 +732,7 @@
           if (v === this._vis) return;
           this._vis = v; this.toggleAttribute('offscreen', !v);
           if (v) { this._sig = ''; this._update(); if (this._mapObj) this._mapObj.resize(); }
+          else this._stopWatch();
         });
         this._io.observe(this);
       }
@@ -741,9 +744,20 @@
     connectedCallback() {
       clearInterval(this._tick);
       this._tick = setInterval(() => { if (this._vis === false) return; this._sig = ''; this._update(); }, 30000);
+      clearInterval(this._liveTick);
+      this._liveTick = setInterval(() => { this._syncWatch(); this._updateFixAge(); }, 1000);
+      if (!this._visibilityHandler) this._visibilityHandler = () => this._syncWatch();
+      document.addEventListener('visibilitychange', this._visibilityHandler);
+      if (this._io) this._io.observe(this);
       if (this._mapObj) setTimeout(() => this._mapObj.resize(), 150);
     }
-    disconnectedCallback() { clearInterval(this._tick); }
+    disconnectedCallback() {
+      clearInterval(this._tick); clearInterval(this._liveTick);
+      document.removeEventListener('visibilitychange', this._visibilityHandler);
+      if (this._io) this._io.disconnect();
+      this._stopWatch();
+      if (this._liveRaf) cancelAnimationFrame(this._liveRaf);
+    }
 
     _init() {
       this._root = this.attachShadow({ mode: 'open' });
@@ -1240,15 +1254,61 @@
     _isHidden(pid) { return this._excluded(pid) || this._hidden.includes(pid); }
 
     _flMemberOf(pid) {
-      const trk = pid && this._trk(pid);
-      const st = trk && this._hass.states[trk];
-      return st && st.attributes.member_id ? st.attributes.member_id : null;
+      const h = this._hass;
+      const s = pid && h && h.states[pid];
+      if (!s) return null;
+      const trk = this._trk(pid);
+      const st = trk && h.states[trk];
+      if (st && st.attributes.member_id) return st.attributes.member_id;
+      const linked = (s.attributes.device_trackers || []).find(id => h.states[id] && h.states[id].attributes.member_id);
+      return linked ? h.states[linked].attributes.member_id : null;
     }
 
-    _watch(pid) {
-      if (!this._canLive(pid)) return;
-      const mid = this._flMemberOf(pid);
-      if (mid) this._hass.callWS({ type: 'family_locator/watch', member: mid, minutes: 15 }).catch(() => {});
+    _watch(pid) { this._syncWatch(); }
+
+    _stopWatch() {
+      const lease = this._liveLease;
+      this._liveLease = null;
+      this._liveError = false;
+      if (lease && this._hass) this._hass.callWS({
+        type: 'family_locator/watch', member: lease.mid, session: lease.id, stop: true
+      }).catch(() => {});
+    }
+
+    _syncWatch() {
+      const pid = this._person;
+      const mid = this.isConnected && this._vis !== false && !document.hidden &&
+        this._follow && pid && this._hass && this._canLive(pid) && this._canSee(pid)
+        ? this._flMemberOf(pid) : null;
+      if (!mid || (this._liveLease && this._liveLease.mid !== mid)) this._stopWatch();
+      if (!mid) return;
+      if (!this._liveLease) {
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        this._liveLease = { mid, id: Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''), sent: 0 };
+      }
+      const lease = this._liveLease;
+      if (Date.now() - lease.sent < 25000) return;
+      lease.sent = Date.now();
+      this._hass.callWS({ type: 'family_locator/watch', member: mid, session: lease.id })
+        .then(() => { if (this._liveLease === lease) this._liveError = false; })
+        .catch(() => { if (this._liveLease === lease) this._liveError = true; });
+    }
+
+    _updateFixAge() {
+      const el = this._root && this._root.querySelector('[data-live-fix]');
+      if (!el || !this._follow || !this._person) return;
+      const h = this._hass, s = h && h.states[this._trk(this._person)];
+      const a = s && s.attributes || {};
+      const stamp = a.last_seen || null; // never use last_checked (a battery/sensor check)
+      const seconds = stamp ? Math.max(0, Math.floor((Date.now() - new Date(stamp).getTime()) / 1000)) : NaN;
+      const stale = Number.isFinite(seconds) && seconds >= (a.live_stale_seconds || 30);
+      const age = Number.isFinite(seconds) ? tr('GPS fix {n} s ago', { n: seconds }) : tr('GPS fix age unknown');
+      const phase = this._liveError ? 'Live request failed' : {
+        pending: 'Waiting for OwnTracks', confirmed: 'Move mode confirmed',
+        unconfirmed: 'Move mode not confirmed', external: 'External tracker'
+      }[a.live_phase];
+      el.textContent = [age, stale ? tr('Location stale') : null, phase ? tr(phase) : null, FL_STATUS[a.status]].filter(Boolean).join(' · ');
     }
 
     // The Family Locator tracker of a member. Found by its member_id, since Home Assistant may have
@@ -1322,7 +1382,7 @@
       const cur = this._hist[pid];
       const lu = this._hass.states[trk] ? this._hass.states[trk].last_updated : '';
       if (cur && cur.loading && cur.key === key) return;
-      if (!force && cur && cur.key === key && cur.fetched && (cur.lu === lu || Date.now() - cur.fetched < 60000)) return;
+      if (!force && cur && cur.key === key && cur.fetched && (cur.lu === lu || Date.now() - cur.fetched < (this._follow && this._followTrail && pid === this._person ? 15000 : 60000))) return;
       const rec = cur && cur.key === key ? cur : { key, pts: [], geo: [], trips: [] };
       rec.loading = true;
       rec.lu = lu;
@@ -1518,6 +1578,7 @@
         note.textContent = located.length ? '' : tr('Waiting for phones to share their location…');
         note.classList.toggle('show', !located.length);
       }
+      this._syncWatch();
       this._drawLive();
       const sig = persons.map((id) => { const s = h.states[id]; return id + s.state + s.last_updated + (this._isKidPerson(id) ? 'k' : ''); }).join('|') + (this._flash || '')
         + '#' + this._panel + this._person + this._trip + this._hours + this._follow + this._followTrail + JSON.stringify(this._me) + this._hidden.join(',') + I18N.lang
@@ -1529,6 +1590,7 @@
       this._sig = sig;
       if (!this._form) this._renderSide();
       this._renderTripCard();
+      this._updateFixAge();
     }
 
     _avatar(pid, sm) {
@@ -2602,13 +2664,13 @@
       let mph = null;
       const sms = speedMs(h, trk || pid);
       if (sms != null) mph = sms * 2.23694;
-      const fresh = Date.now() - new Date(seenAt(st)).getTime() < 5 * 60e3;
+      const fresh = Date.now() - new Date(st.attributes.last_seen || st.last_updated).getTime() < (st.attributes.live_stale_seconds || 30) * 1000;
       const moving = fresh && mph != null && mph >= 1.5;
       const rec = this._hist[pid];
       const live = rec && rec.trips ? rec.trips.find((t) => t.live) : null;
-      let modeK = moving ? (mph >= 10 ? 'drive' : 'walk') : 'stop';
+      let modeK = !fresh || mph == null ? 'unknown' : moving ? (mph >= 10 ? 'drive' : 'walk') : 'stop';
       if (moving && live) modeK = this._moveKind(pid, live);
-      const mode = tr({ drive: 'Driving', walk: 'Walking', stop: 'Stopped', drive_stopped: 'Driving (stopped)' }[modeK]);
+      const mode = tr({ drive: 'Driving', walk: 'Walking', stop: 'Stopped', unknown: 'Motion unknown', drive_stopped: 'Driving (stopped)' }[modeK]);
       const icon = modeK.startsWith('drive') ? 'mdi:car' : modeK === 'walk' ? 'mdi:walk' : 'mdi:map-marker';
       const lat = +a.latitude, lon = +a.longitude;
       const zone = s.state !== 'not_home' && s.state !== 'unknown' ? placeName(s.state) : null;
@@ -2634,12 +2696,13 @@
       else if (lbl) where = `<b>${esc(lbl.addr || lbl.short)}</b>`;
       else where = tr('Looking up address…');
       tc.innerHTML = `${close}<div class="follow">
-          <div class="spd"><b>${moving ? spd(mph) : 0}</b><span>${spdU()}</span></div>
+          <div class="spd"><b>${fresh && mph != null ? spd(mph) : '–'}</b><span>${spdU()}</span></div>
           <div class="fi"><div class="mode ${moving ? '' : 'stopped'}"><ha-icon icon="${icon}"></ha-icon>${esc(mode)}</div>
           <div class="where">${where}</div>
-          <div class="sub">${FL_STATUS[st.attributes.status] ? esc(FL_STATUS[st.attributes.status]) + ' · ' + tr('last seen {ago}', { ago: ago(seenAt(st)) }) : tr('Updated {ago}', { ago: ago(seenAt(st)) })}</div></div>
+          <div class="sub" data-live-fix></div></div>
         </div>`;
       tc.classList.add('show');
+      this._updateFixAge();
     }
 
     _moveLabel(pid, t, noStopped) {
