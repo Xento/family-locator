@@ -62,7 +62,7 @@ from .const import (
     SOURCE_OWNTRACKS,
     ANSWER_SECONDS,
     RECHECK_SECONDS,
-    STOP_MINUTES,
+    TRACKING_DEFAULTS,
     STORAGE_KEY,
     STORAGE_VERSION,
     WATCH_DEFAULT_MINUTES,
@@ -119,6 +119,15 @@ class FamilyLocator:
         return int(self.entry.options.get(CONF_RETENTION_DAYS, DEFAULT_RETENTION_DAYS))
 
     @property
+    def tracking_options(self) -> dict[str, Any]:
+        return {key: self.entry.options.get(key, default)
+                for key, default in TRACKING_DEFAULTS.items()}
+
+    @property
+    def stop_minutes(self) -> int:
+        return self.tracking_options["tracking_stop_minutes"]
+
+    @property
     def move_mph(self) -> float:
         return float(self.entry.options.get(CONF_MOVE_SPEED_MPH, DEFAULT_MOVE_SPEED_MPH))
 
@@ -152,7 +161,7 @@ class FamilyLocator:
             if latest:
                 self.last[mid] = latest
             pts = await self.hass.async_add_executor_job(self.db.recent, mid, 900)
-            self._recent[mid] = deque(pts, maxlen=200)
+            self._recent[mid] = deque(pts, maxlen=900)
         now = time.time()
         for token, inv in list(self.data["invites"].items()):
             if inv["expires"] > now and not inv.get("used"):
@@ -522,7 +531,7 @@ class FamilyLocator:
             "device_status": None,
         }
         self.members[mid] = m
-        self._recent[mid] = deque(maxlen=200)
+        self._recent[mid] = deque(maxlen=900)
         self._register_member_hook(mid, m)
         await self._save()
         async_dispatcher_send(self.hass, SIGNAL_MEMBER_ADDED, mid)
@@ -717,7 +726,9 @@ class FamilyLocator:
                     continue  # someone switched this person to another tracker; the OwnTracks phone is ignored
                 if await self._add_point(mid, msg):
                     changed = True
-                if t == "transition" and msg.get("event") == "leave" and int(time.time()) - int(msg.get("tst") or 0) < BACKFILL_SECONDS:
+                if (self.tracking_options["tracking_zone_exit"] and t == "transition"
+                        and msg.get("event") == "leave"
+                        and _fresh_event(msg, int(time.time()), self.last.get(mid))):
                     # Leaving a place usually means a trip is starting: go live right away.
                     # The command rides back on this same reply, so iPhones switch instantly.
                     self._set_mode(mid, MODE_MOVE)
@@ -753,6 +764,7 @@ class FamilyLocator:
                 "batt": _int(msg.get("batt")), "bs": _int(msg.get("bs")),
                 "conn": msg.get("conn"),
                 "trig": msg.get("t") or msg.get("event"),
+                "motionactivities": msg.get("motionactivities"),  # RAM only
                 "received": now,
                 "backfilled": 1 if now - tst > BACKFILL_SECONDS else 0,
             }
@@ -767,8 +779,9 @@ class FamilyLocator:
             self.last[mid] = p
         self._unreachable.pop(mid, None)   # we just heard from it
         self._rechecked.pop(mid, None)
-        if not p["backfilled"]:
-            recent = self._recent.setdefault(mid, deque(maxlen=200))
+        if (not p["backfilled"] and p["tst"] <= now + 30
+                and (prev is None or p["tst"] >= prev["tst"])):
+            recent = self._recent.setdefault(mid, deque(maxlen=900))
             prev = recent[-1] if recent and recent[-1]["tst"] < p["tst"] else None
             recent.append(p)
             # Crash check needs OwnTracks' frequent reports; other trackers report too seldom for it.
@@ -784,20 +797,33 @@ class FamilyLocator:
         return max(0.0, float(p["vel"])) * KMH_TO_MPH
 
     def _is_moving(self, mid: str) -> bool:
-        cutoff = time.time() - STOP_MINUTES * 60
-        return any(self._mph(p) >= 5 for p in self._recent.get(mid, ()) if p["tst"] >= cutoff)
+        cutoff = time.time() - self.stop_minutes * 60
+        points = list(self._recent.get(mid, ()))
+        owntracks = self.is_owntracks(self.members[mid])
+        return any(
+            self._mph(p) >= 5 or (
+                owntracks and _owntracks_moving(p, points[i - 1] if i else None, self.tracking_options)
+            )
+            for i, p in enumerate(points) if p["tst"] >= cutoff
+        )
 
     def _auto_mode(self, mid: str, p: dict[str, Any]) -> None:
         m = self.members[mid]
-        if self._mph(p) >= self.move_mph:
+        previous = next((q for q in reversed(self._recent.get(mid, ()))
+                         if q["tst"] < p["tst"]), None)
+        motion = self.is_owntracks(m) and _owntracks_moving(p, previous, self.tracking_options)
+        if self._mph(p) >= self.move_mph or motion:
             self._set_mode(mid, MODE_MOVE)
             return
         if m.get("mode") == MODE_MOVE and self.watch_until.get(mid, 0) < time.time():
-            pts = [q for q in self._recent.get(mid, ()) if q["tst"] >= p["tst"] - STOP_MINUTES * 60]
+            pts = [q for q in self._recent.get(mid, ()) if q["tst"] >= p["tst"] - self.stop_minutes * 60]
             # Stopped = barely moved for a few minutes (walking still counts as moving).
-            if pts and p["tst"] - pts[0]["tst"] >= (STOP_MINUTES - 1) * 60 and max(
+            if pts and p["tst"] - pts[0]["tst"] >= (self.stop_minutes - 1) * 60 and max(
                 _meters(pts[0], q) for q in pts
-            ) < 75 and all(self._mph(q) < 3 for q in pts):
+            ) < 75 and all(self._mph(q) < 3 for q in pts) and not any(
+                self.is_owntracks(m) and _owntracks_moving(q, pts[i - 1] if i else None, self.tracking_options)
+                for i, q in enumerate(pts)
+            ):
                 self._set_mode(mid, MODE_SIGNIFICANT)
 
     def _set_mode(self, mid: str, mode: int) -> None:
@@ -935,6 +961,44 @@ def _meters(a: dict[str, Any], b: dict[str, Any]) -> float:
     lat1, lon1, lat2, lon2 = map(math.radians, (a["lat"], a["lon"], b["lat"], b["lon"]))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 12_742_000 * math.asin(math.sqrt(h))
+
+
+def _fresh_event(msg: dict[str, Any], now: int, last: dict[str, Any] | None) -> bool:
+    try:
+        tst = int(msg.get("tst") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return -30 <= now - tst < BACKFILL_SECONDS and (last is None or tst >= last["tst"])
+
+
+def _owntracks_moving(p: dict[str, Any], previous: dict[str, Any] | None,
+                      options: dict[str, Any] | None = None) -> bool:
+    """Optional slow-motion detection; independent of zones and database schema."""
+    o = {**TRACKING_DEFAULTS, **(options or {})}
+    if p.get("backfilled") or p.get("trig") in ("findmy", "tracker"):
+        return False
+    acc = _num(p.get("acc"))
+    if acc is None or not 0 < acc <= o["tracking_max_accuracy"]:
+        return False
+    if previous is not None and p["tst"] <= previous["tst"]:
+        return False
+    if o["tracking_follow"] and p.get("trig") == "C":
+        return True
+    activities = p.get("motionactivities")
+    if o["tracking_activity"] and isinstance(activities, list) and acc <= 50:
+        if (any(a in ("walking", "running", "cycling", "automotive") for a in activities)
+                and "stationary" not in activities):
+            return True
+    if not o["tracking_displacement"] or previous is None:
+        return False
+    if not 10 <= p["tst"] - previous["tst"] <= 900:
+        return False
+    if previous.get("trig") in ("findmy", "tracker"):
+        return False
+    old_acc = _num(previous.get("acc"))
+    if old_acc is None or not 0 < old_acc <= o["tracking_max_accuracy"]:
+        return False
+    return _meters(previous, p) >= max(o["tracking_min_distance"], acc + old_acc + 20)
 
 
 def _seen(st: State) -> float | None:

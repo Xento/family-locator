@@ -18,6 +18,8 @@ from .const import (
     DEFAULT_MOVE_SPEED_MPH,
     DEFAULT_RETENTION_DAYS,
     DOMAIN,
+    TRACKING_DEFAULTS,
+    TRACKING_RANGES,
 )
 
 
@@ -75,5 +77,12 @@ class FamilyLocatorOptions(OptionsFlow):
                 vol.Required(CONF_MOVE_SPEED_MPH, default=o.get(CONF_MOVE_SPEED_MPH, DEFAULT_MOVE_SPEED_MPH)):
                     vol.All(vol.Coerce(int), vol.Range(min=3, max=60)),
                 vol.Required(CONF_CRASH_CHECK, default=o.get(CONF_CRASH_CHECK, DEFAULT_CRASH_CHECK)): bool,
+                **{
+                    vol.Required(key, default=o.get(key, default)): (
+                        vol.All(vol.Coerce(int), vol.Range(min=TRACKING_RANGES[key][0], max=TRACKING_RANGES[key][1]))
+                        if key in TRACKING_RANGES else bool
+                    )
+                    for key, default in TRACKING_DEFAULTS.items()
+                },
             }),
         )

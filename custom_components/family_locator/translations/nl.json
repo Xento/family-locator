@@ -18,7 +18,14 @@
         "data": {
           "retention_days": "Locatiegeschiedenis bewaren (dagen)",
           "move_speed_mph": "Telefoons boven deze snelheid op live volgen zetten (mph; 15 mph is ongeveer 24 km/h)",
-          "crash_check": "Ongevalscontrole (vraagt \"Gaat het goed?\" na een mogelijk ongeval en waarschuwt daarna de familie)"
+          "crash_check": "Ongevalscontrole (vraagt \"Gaat het goed?\" na een mogelijk ongeval en waarschuwt daarna de familie)",
+          "tracking_zone_exit": "Live tracking when leaving a saved zone",
+          "tracking_follow": "Live tracking on OwnTracks +follow events (iOS; region must exist)",
+          "tracking_activity": "Live tracking on detected motion activities (iOS)",
+          "tracking_displacement": "Live tracking on GPS displacement",
+          "tracking_min_distance": "Minimum displacement (m)",
+          "tracking_max_accuracy": "Maximum GPS uncertainty for additional triggers (m)",
+          "tracking_stop_minutes": "Stop detection window (minutes)"
         }
       }
     }

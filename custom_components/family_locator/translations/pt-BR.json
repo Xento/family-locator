@@ -18,7 +18,14 @@
         "data": {
           "retention_days": "Manter o histórico de localização por (dias)",
           "move_speed_mph": "Mudar os celulares para acompanhamento ao vivo acima desta velocidade (mph; 15 mph são cerca de 24 km/h)",
-          "crash_check": "Verificação de acidente (pergunta \"Você está bem?\" após um possível acidente e depois alerta a família)"
+          "crash_check": "Verificação de acidente (pergunta \"Você está bem?\" após um possível acidente e depois alerta a família)",
+          "tracking_zone_exit": "Live tracking when leaving a saved zone",
+          "tracking_follow": "Live tracking on OwnTracks +follow events (iOS; region must exist)",
+          "tracking_activity": "Live tracking on detected motion activities (iOS)",
+          "tracking_displacement": "Live tracking on GPS displacement",
+          "tracking_min_distance": "Minimum displacement (m)",
+          "tracking_max_accuracy": "Maximum GPS uncertainty for additional triggers (m)",
+          "tracking_stop_minutes": "Stop detection window (minutes)"
         }
       }
     }

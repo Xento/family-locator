@@ -18,7 +18,14 @@
         "data": {
           "retention_days": "Gem placeringshistorik i (dage)",
           "move_speed_mph": "Skift telefoner til live-sporing over denne hastighed (mph; 15 mph er ca. 24 km/t)",
-          "crash_check": "Ulykkestjek (spørger \"Er du OK?\" efter en mulig ulykke og advarer derefter familien)"
+          "crash_check": "Ulykkestjek (spørger \"Er du OK?\" efter en mulig ulykke og advarer derefter familien)",
+          "tracking_zone_exit": "Live tracking when leaving a saved zone",
+          "tracking_follow": "Live tracking on OwnTracks +follow events (iOS; region must exist)",
+          "tracking_activity": "Live tracking on detected motion activities (iOS)",
+          "tracking_displacement": "Live tracking on GPS displacement",
+          "tracking_min_distance": "Minimum displacement (m)",
+          "tracking_max_accuracy": "Maximum GPS uncertainty for additional triggers (m)",
+          "tracking_stop_minutes": "Stop detection window (minutes)"
         }
       }
     }

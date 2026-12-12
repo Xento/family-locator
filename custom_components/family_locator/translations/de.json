@@ -18,7 +18,14 @@
         "data": {
           "retention_days": "Standortverlauf aufbewahren (Tage)",
           "move_speed_mph": "Handys ab dieser Geschwindigkeit auf Live-Ortung umschalten (mph; 15 mph sind etwa 24 km/h)",
-          "crash_check": "Unfallprüfung (fragt nach einem möglichen Unfall „Alles in Ordnung?“ und alarmiert dann die Familie)"
+          "crash_check": "Unfallprüfung (fragt nach einem möglichen Unfall „Alles in Ordnung?“ und alarmiert dann die Familie)",
+          "tracking_zone_exit": "Live-Tracking beim Verlassen einer gespeicherten Zone",
+          "tracking_follow": "Live-Tracking bei OwnTracks-+follow-Ereignissen (iOS; Region erforderlich)",
+          "tracking_activity": "Live-Tracking bei erkannter Bewegungsaktivität (iOS)",
+          "tracking_displacement": "Live-Tracking bei GPS-Positionsänderung",
+          "tracking_min_distance": "Mindestentfernung (m)",
+          "tracking_max_accuracy": "Maximale GPS-Ungenauigkeit für zusätzliche Auslöser (m)",
+          "tracking_stop_minutes": "Zeitfenster für Stillstandserkennung (Minuten)"
         }
       }
     }
