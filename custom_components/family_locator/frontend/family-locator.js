@@ -756,7 +756,11 @@
       document.removeEventListener('visibilitychange', this._visibilityHandler);
       if (this._io) this._io.disconnect();
       this._stopWatch();
-      if (this._liveRaf) cancelAnimationFrame(this._liveRaf);
+      for (const marker of Object.values(this._markers || {})) {
+        if (marker._moveRaf) cancelAnimationFrame(marker._moveRaf);
+        marker._moveRaf = 0;
+        marker._target = null;
+      }
     }
 
     _init() {
@@ -1093,13 +1097,44 @@
         const html = `<div class="needle"></div><div class="pulse"></div><div class="pst ${pst.cls}">${esc(this._pinStatus(pid))}</div><div class="pav">${pic}</div><div class="ptag">${esc(String(name).split(' ')[0])}</div>`;
         if (el._h !== html) { el.innerHTML = html; el._h = html; }
         el.style.setProperty('--c', this._color(pid));
-        m.setLngLat([a.longitude, a.latitude]);
+        this._moveMarker(pid, m, +a.longitude, +a.latitude, this._follow && pid === this._person);
         if (this._follow && pid === this._person) {
           const k = a.latitude + ',' + a.longitude;
           if (this._fLast !== k) { this._fLast = k; map.easeTo({ center: [a.longitude, a.latitude], duration: 900 }); }
         }
       }
       this._spread();
+    }
+
+    _moveMarker(pid, marker, lon, lat, animate) {
+      // Interpolate only between received positions; never predict future GPS fixes.
+      const key = lon + ',' + lat;
+      if (!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (marker._moveRaf) cancelAnimationFrame(marker._moveRaf);
+        marker._moveRaf = 0;
+        marker._target = key;
+        marker.setLngLat([lon, lat]);
+        return;
+      }
+      if (marker._target === key) return;
+      if (marker._moveRaf) cancelAnimationFrame(marker._moveRaf);
+      const from = marker.getLngLat();
+      marker._target = key;
+      const delta = ((lon - from.lng + 540) % 360) - 180;
+      const began = performance.now();
+      const frame = (now) => {
+        if (!this.isConnected || this._markers[pid] !== marker || marker._target !== key ||
+            !this._follow || this._person !== pid || document.hidden) {
+          marker._moveRaf = 0;
+          marker._target = null;
+          return;
+        }
+        const t = Math.min(1, (now - began) / 650);
+        const ease = t * t * (3 - 2 * t);
+        marker.setLngLat(t >= 1 ? [lon, lat] : [from.lng + delta * ease, from.lat + (lat - from.lat) * ease]);
+        marker._moveRaf = t < 1 ? requestAnimationFrame(frame) : 0;
+      };
+      marker._moveRaf = requestAnimationFrame(frame);
     }
 
     // People at the same spot: fan their pins out around it, each with a pointer line back to
@@ -1298,11 +1333,24 @@
     _updateFixAge() {
       const el = this._root && this._root.querySelector('[data-live-fix]');
       if (!el || !this._follow || !this._person) return;
-      const h = this._hass, s = h && h.states[this._trk(this._person)];
-      const a = s && s.attributes || {};
+      const h = this._hass;
+      if (!h || !h.states[this._person]) return;
+      const s = h.states[this._trk(this._person)] || h.states[this._person];
+      const a = s.attributes || {};
       const stamp = a.last_seen || null; // never use last_checked (a battery/sensor check)
       const seconds = stamp ? Math.max(0, Math.floor((Date.now() - new Date(stamp).getTime()) / 1000)) : NaN;
       const stale = Number.isFinite(seconds) && seconds >= (a.live_stale_seconds || 30);
+      if (stale) {
+        const card = el.closest('.follow');
+        const speed = card && card.querySelector('.spd b');
+        const mode = card && card.querySelector('.mode');
+        if (speed) speed.textContent = '–';
+        if (mode && mode.dataset.stale !== '1') {
+          mode.dataset.stale = '1';
+          mode.innerHTML = '<ha-icon icon="mdi:map-marker"></ha-icon>' + esc(tr('Motion unknown'));
+          mode.classList.add('stopped');
+        }
+      }
       const age = Number.isFinite(seconds) ? tr('GPS fix {n} s ago', { n: seconds }) : tr('GPS fix age unknown');
       const phase = this._liveError ? 'Live request failed' : {
         pending: 'Waiting for OwnTracks', confirmed: 'Move mode confirmed',

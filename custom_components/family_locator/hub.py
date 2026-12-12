@@ -958,9 +958,13 @@ class FamilyLocator:
         if self.is_owntracks(self.members[mid]):
             first_override = not self.members[mid].get("live_override")
             self.members[mid]["live_override"] = True
-            self._set_mode(mid, MODE_MOVE, force=not was_active or first_override)
             p = self.last.get(mid)
-            if not was_active or not p or now - p["tst"] >= self.tracking_options["live_stale_seconds"]:
+            stale = not p or now - p["tst"] >= self.tracking_options["live_stale_seconds"]
+            retry = stale and now - self._live_retry.get(mid, 0) >= 60
+            if retry:
+                self._live_retry[mid] = now
+            self._set_mode(mid, MODE_MOVE, force=not was_active or first_override or retry)
+            if not was_active or stale:
                 q = self._pending.setdefault(mid, [])
                 if not any(c.get("action") == "reportLocation" for c in q):
                     q.append({"_type": "cmd", "action": "reportLocation"})
