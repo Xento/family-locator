@@ -113,3 +113,13 @@ def resolve_custom_config(raw: str, member: str, platform: str | None) -> dict[s
 def custom_revision(config: dict[str, Any], revision: int) -> str:
     payload = json.dumps([revision, config], sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def fresh_custom_report(msg: dict[str, Any], now: int, last: dict[str, Any] | None,
+                        max_age: int) -> bool:
+    """An independent freshness check; does not depend on adaptive tracking."""
+    try:
+        tst = int(msg.get("tst") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return -30 <= now - tst < max_age and (last is None or tst >= last["tst"])

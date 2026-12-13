@@ -49,3 +49,13 @@ def test_reject_invalid_or_protected(raw):
 def test_revision_stable_and_resend():
     assert custom_revision({"a": 1, "b": 2}, 1) == custom_revision({"b": 2, "a": 1}, 1)
     assert custom_revision({"a": 1}, 1) != custom_revision({"a": 1}, 2)
+
+
+def test_custom_report_freshness():
+    from custom_components.family_locator.custom_config import fresh_custom_report
+
+    assert fresh_custom_report({"tst": 1000}, 1000, {"tst": 1000}, 300)
+    assert not fresh_custom_report({"tst": 999}, 1000, {"tst": 1000}, 300)
+    assert not fresh_custom_report({"tst": 700}, 1000, None, 300)
+    assert not fresh_custom_report({"tst": 1031}, 1000, None, 300)
+    assert not fresh_custom_report({"tst": "bad"}, 1000, None, 300)
