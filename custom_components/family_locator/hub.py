@@ -970,8 +970,10 @@ class FamilyLocator:
         if self._watching(mid):
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         if out and key and m.get("enc_on"):
-            out = [{"_type": "encrypted", "data": encrypt_payload(key, json.dumps(out, separators=(",", ":")))}]
-        response = web.json_response(out)
+            # OwnTracks decrypts one envelope, not a list of envelopes.
+            response = web.json_response({"_type": "encrypted", "data": encrypt_payload(key, json.dumps(out, separators=(",", ":")))})
+        else:
+            response = web.json_response(out)
         for follow_cmd in follow_commands:
             _LOGGER.info("FollowSync device=%s response_action=%s",
                          follow_tag, follow_cmd["action"])
