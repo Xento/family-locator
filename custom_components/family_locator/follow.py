@@ -110,11 +110,11 @@ class FollowSync:
         self.state = "checking"
         return {"_type": "cmd", "action": "waypoints"}
 
-    def receive(self, inventory: Any, initial: dict[str, Any], now: float) -> dict[str, Any] | None:
+    def receive(self, inventory: Any, initial: dict[str, Any], now: float, planner=follow_plan) -> dict[str, Any] | None:
         if self.requested is None or now - self.requested >= RESPONSE_TIMEOUT:
             return None
         self.requested = None
-        changes = follow_plan(inventory, initial)
+        changes = planner(inventory, initial)
         if changes is None:
             self.state = "unconfirmed"
             self.next_check = now + RETRY_INTERVAL

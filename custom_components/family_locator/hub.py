@@ -83,7 +83,8 @@ from .findmy_service import FindMyService
 from .i18n import from_accept_language
 from .page import render_page
 from .live import LiveLeases
-from .follow import FOLLOW_TST, FollowSync, is_follow
+from .follow import FOLLOW_TST, FollowSync, follow_plan, is_follow
+from .zone_sync import zone_plan
 from .custom_config import custom_revision, resolve_custom_config, fresh_custom_report
 from .proxy_auth import resolve_auth, auth_config, merge_proxy_auth, require_https
 
@@ -730,6 +731,21 @@ class FamilyLocator:
             })
         return out
 
+    def _sync_zones(self, m):
+        return m.get("platform") == "ios" and self.is_owntracks(m) and bool(m.get("enc_on"))
+
+    def _desired_zones(self):
+        zones = {}
+        for w in self._waypoints():
+            if w["rad"] <= 0 or is_follow(w["desc"]) or ":" in w["desc"]:
+                continue
+            stamp = str(w["tst"])
+            # Ambiguous legacy timestamps are not safe to reconcile.
+            if stamp in zones:
+                return None
+            zones[stamp] = w
+        return zones
+
     def _follow_waypoint(self, point: dict[str, Any] | None = None) -> dict[str, Any]:
         return {
             "_type": "waypoint", "desc": "+follow",
@@ -912,14 +928,27 @@ class FamilyLocator:
                     # Leaving a place usually means a trip is starting: go live right away.
                     # The command rides back on this same reply, so iPhones switch instantly.
                     self._set_mode(mid, MODE_MOVE)
-            elif t == "waypoints" and self._manage_follow(m):
+            elif t == "waypoints" and (self._manage_follow(m) or self._sync_zones(m)):
                 sync = self._follow_sync.get(mid)
                 inventory = msg.get("waypoints")
                 _LOGGER.info("FollowSync device=%s inventory=received pending=%s", follow_tag,
                              sync is not None and sync.requested is not None)
                 if sync is not None:
                     point = self.last.get(mid)
-                    command = sync.receive(msg.get("waypoints"), self._follow_waypoint(point), time.time())
+                    ledger = dict(m.get("ha_zone_ledger", {}))
+                    def plan(inventory, initial):
+                        follow = follow_plan(inventory, initial) if self._manage_follow(m) else []
+                        if follow is None:
+                            return None
+                        desired = self._desired_zones()
+                        if not self._sync_zones(m) or id(msg) not in authenticated or desired is None:
+                            return follow
+                        zones = zone_plan(inventory, desired, ledger)
+                        return None if zones is None else follow + zones
+
+                    command = sync.receive(inventory, self._follow_waypoint(point), time.time(), plan)
+                    if ledger != m.get("ha_zone_ledger", {}):
+                        m["ha_zone_ledger"] = ledger
                     if isinstance(inventory, list):
                         present = any(isinstance(w, dict) and is_follow(w.get("desc"))
                                       for w in inventory)
@@ -946,9 +975,15 @@ class FamilyLocator:
             await self._save()
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         out = self._reply(mid)
-        if self._manage_follow(m):
+        if self._manage_follow(m) or self._sync_zones(m):
             if fresh_location and not follow_commands:
                 sync = self._follow_sync.setdefault(mid, FollowSync())
+                if self._sync_zones(m):
+                    revision = json.dumps(self._desired_zones(), sort_keys=True)
+                    if getattr(sync, "zone_revision", None) != revision and sync.requested is None:
+                        sync.zone_revision = revision
+                        sync.next_check = 0
+                        sync.attempts = 0
                 previous = sync.state
                 command = sync.request(time.time())
                 if previous == "checking" and sync.state == "unconfirmed":
