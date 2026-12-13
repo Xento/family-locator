@@ -9,9 +9,15 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
+
+from .custom_config import parse_custom_config
 
 from .const import (
     CONF_CRASH_CHECK,
+    CONF_OWNTRACKS_CUSTOM,
+    CONF_OWNTRACKS_CUSTOM_REMOTE,
+    CONF_OWNTRACKS_CUSTOM_REVISION,
     CONF_MOVE_SPEED_MPH,
     CONF_RETENTION_DAYS,
     DEFAULT_CRASH_CHECK,
@@ -66,17 +72,29 @@ class FamilyLocatorConfigFlow(ConfigFlow, domain=DOMAIN):
 
 class FamilyLocatorOptions(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
-        o = self.config_entry.options
+            try:
+                parse_custom_config(user_input.get(CONF_OWNTRACKS_CUSTOM, ""))
+            except (ValueError, RecursionError, UnicodeError):
+                errors[CONF_OWNTRACKS_CUSTOM] = "invalid_owntracks_custom"
+            else:
+                return self.async_create_entry(data={**self.config_entry.options, **user_input})
+        o = user_input if user_input is not None else self.config_entry.options
         return self.async_show_form(
             step_id="init",
+            errors=errors,
             data_schema=vol.Schema({
                 vol.Required(CONF_RETENTION_DAYS, default=o.get(CONF_RETENTION_DAYS, DEFAULT_RETENTION_DAYS)):
                     vol.All(vol.Coerce(int), vol.Range(min=1, max=3650)),
                 vol.Required(CONF_MOVE_SPEED_MPH, default=o.get(CONF_MOVE_SPEED_MPH, DEFAULT_MOVE_SPEED_MPH)):
                     vol.All(vol.Coerce(int), vol.Range(min=3, max=60)),
                 vol.Required(CONF_CRASH_CHECK, default=o.get(CONF_CRASH_CHECK, DEFAULT_CRASH_CHECK)): bool,
+                vol.Optional(CONF_OWNTRACKS_CUSTOM, default=o.get(CONF_OWNTRACKS_CUSTOM, "")):
+                    TextSelector(TextSelectorConfig(multiline=True)),
+                vol.Required(CONF_OWNTRACKS_CUSTOM_REMOTE, default=o.get(CONF_OWNTRACKS_CUSTOM_REMOTE, False)): bool,
+                vol.Required(CONF_OWNTRACKS_CUSTOM_REVISION, default=o.get(CONF_OWNTRACKS_CUSTOM_REVISION, 1)):
+                    vol.All(vol.Coerce(int), vol.Range(min=1, max=1000000)),
                 **{
                     vol.Required(key, default=o.get(key, default)): (
                         vol.All(vol.Coerce(int), vol.Range(min=TRACKING_RANGES[key][0], max=TRACKING_RANGES[key][1]))

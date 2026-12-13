@@ -33,9 +33,15 @@
           "live_displacement": "Live OwnTracks location displacement (m)",
           "live_android_interval": "Live Android interval (s; 2 s recommended for crash check)",
           "live_stale_seconds": "Warn when GPS fix is older than (s)",
-          "live_companion_request": "Request location on selected Home Assistant Companion trackers (optional)"
+          "live_companion_request": "Request location on selected Home Assistant Companion trackers (optional)",
+          "owntracks_custom_config": "Additional OwnTracks configuration (JSON)",
+          "owntracks_custom_remote": "Send custom configuration to existing encrypted OwnTracks devices",
+          "owntracks_custom_revision": "Custom configuration revision (increase to resend)"
         }
       }
+    },
+    "error": {
+      "invalid_owntracks_custom": "Invalid JSON configuration, protected setting or invalid HTTP header. See documentation."
     }
   },
   "services": {

@@ -33,9 +33,15 @@
           "live_displacement": "OwnTracks Live-Mindestdistanz (m)",
           "live_android_interval": "Live-Intervall Android (s; 2 s für Unfallprüfung empfohlen)",
           "live_stale_seconds": "Warnung bei GPS-Position älter als (s)",
-          "live_companion_request": "Standort bei ausgewählten Home-Assistant-Companion-Trackern aktiv anfordern (optional)"
+          "live_companion_request": "Standort bei ausgewählten Home-Assistant-Companion-Trackern aktiv anfordern (optional)",
+          "owntracks_custom_config": "Zusätzliche OwnTracks-Konfiguration (JSON)",
+          "owntracks_custom_remote": "Zusätzliche Konfiguration an vorhandene verschlüsselte OwnTracks-Geräte senden",
+          "owntracks_custom_revision": "Konfigurationsrevision (zum erneuten Senden erhöhen)"
         }
       }
+    },
+    "error": {
+      "invalid_owntracks_custom": "Ungültige JSON-Konfiguration, geschützter Parameter oder ungültiger HTTP-Header. Siehe Dokumentation."
     }
   },
   "services": {
