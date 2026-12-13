@@ -18,6 +18,33 @@ DEFAULT_CRASH_CHECK = True
 
 INVITE_HOURS = 24
 STOP_MINUTES = 4            # below walking speed this long -> back to battery-saver
+TRACKING_DEFAULTS = {
+    "tracking_zone_exit": True,
+    "tracking_follow": False,
+    "tracking_activity": False,
+    "tracking_displacement": False,
+    "tracking_min_distance": 60,
+    "tracking_max_accuracy": 100,
+    "tracking_stop_minutes": STOP_MINUTES,
+    "live_follow_setup": True,
+    "live_follow_existing": False,
+    "live_follow_radius": 100,
+    "live_interval": 5,
+    "live_displacement": 15,
+    "live_android_interval": 2,
+    "live_stale_seconds": 30,
+    "live_companion_request": False,
+}
+TRACKING_RANGES = {
+    "tracking_min_distance": (20, 500),
+    "tracking_max_accuracy": (10, 200),
+    "tracking_stop_minutes": (2, 10),
+    "live_follow_radius": (50, 500),
+    "live_interval": (2, 60),
+    "live_displacement": (5, 100),
+    "live_android_interval": (1, 60),
+    "live_stale_seconds": (10, 300),
+}
 STALE_MINUTES = 35          # no report this long while moving -> "no signal"
 BACKFILL_SECONDS = 300      # point delivered this late -> backfilled
 WATCH_DEFAULT_MINUTES = 15

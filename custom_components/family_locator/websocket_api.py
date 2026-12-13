@@ -170,15 +170,29 @@ async def ws_revoke(hass: HomeAssistant, connection, msg: dict[str, Any]) -> Non
     vol.Required("type"): "family_locator/watch",
     vol.Required("member"): str,
     vol.Optional("minutes", default=WATCH_DEFAULT_MINUTES): vol.All(vol.Coerce(int), vol.Range(1, 240)),
+    vol.Optional("session"): vol.All(str, vol.Length(min=16, max=100)),
+    vol.Optional("stop", default=False): bool,
 })
 @callback
 def ws_watch(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     fl = _fl(hass)
     if fl is None or msg["member"] not in fl.members:
         return connection.send_error(msg["id"], "not_found", "Unknown member")
+    session = msg.get("session")
+    if msg.get("stop"):
+        if not session or not connection.user:
+            return connection.send_error(msg["id"], "invalid_format", "Session required")
+        fl.watch_session(msg["member"], connection.user.id, session, stop=True)
+        return connection.send_result(msg["id"])
     if not access.can_watch(fl, connection.user, msg["member"]):
         return _not_allowed(connection, msg)
-    fl.watch(msg["member"], msg["minutes"])
+    if session:
+        try:
+            fl.watch_session(msg["member"], connection.user.id, session)
+        except ValueError as exc:
+            return connection.send_error(msg["id"], "invalid_format", str(exc))
+    else:
+        fl.watch(msg["member"], msg["minutes"])
     connection.send_result(msg["id"], fl.member_info(msg["member"]))
 
 

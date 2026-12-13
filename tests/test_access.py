@@ -236,3 +236,48 @@ async def test_wall_display_sees_everything_by_default(hass, hass_ws_client, has
     assert row["phone"] is False and row["perms"]["history"] == "all"
     await _call(admin, type="family_locator/access/set", user_id=tablet.id, see="all", history="none", live=False)
     assert not (await _call(ws, type="family_locator/track", member="mom", start=0))["success"]
+
+
+async def test_live_sessions_preserve_other_viewers_and_fixed_watch(hass, hass_ws_client, hass_admin_user, family):
+    from custom_components.family_locator.const import MODE_MOVE, MODE_SIGNIFICANT
+
+    fl, kid = family
+    admin = await _client(hass, hass_ws_client, hass_admin_user)
+    child = await _client(hass, hass_ws_client, kid)
+    session_a = "a" * 32
+    session_b = "b" * 32
+    assert not (await _call(child, type="family_locator/watch", member="dad", session=session_a))["success"]
+    assert (await _call(admin, type="family_locator/watch", member="dad", session=session_a))["success"]
+    assert (await _call(admin, type="family_locator/watch", member="dad", session=session_b))["success"]
+    assert fl.members["dad"]["mode"] == MODE_MOVE
+    assert fl.live_phase("dad") == "pending"
+    assert (await _call(child, type="family_locator/watch", member="dad", session=session_a, stop=True))["success"]
+    assert len(fl.live_leases.entries) == 2  # cannot release someone else's lease
+    assert (await _call(admin, type="family_locator/watch", member="dad", session=session_a, stop=True))["success"]
+    assert fl._watching("dad")
+    assert fl.members["dad"]["mode"] == MODE_MOVE
+    assert (await _call(admin, type="family_locator/watch", member="dad", session=session_b, stop=True))["success"]
+    assert not fl._watching("dad")
+    assert fl.members["dad"]["mode"] == MODE_SIGNIFICANT
+    fl.watch("dad", 15)
+    assert (await _call(admin, type="family_locator/watch", member="dad", session=session_a))["success"]
+    assert (await _call(admin, type="family_locator/watch", member="dad", session=session_a, stop=True))["success"]
+    assert fl._watching("dad")
+    assert fl.members["dad"]["mode"] == MODE_MOVE
+    await hass.async_block_till_done()
+
+
+async def test_live_expiry_restores_normal_mode(hass, family):
+    from custom_components.family_locator.const import MODE_MOVE, MODE_SIGNIFICANT
+
+    fl, _kid = family
+    fl.watch_session("dad", "test-user", "test-session")
+    assert fl.members["dad"]["mode"] == MODE_MOVE
+    assert fl._watching("dad")
+    for key in fl.live_leases.entries:
+        fl.live_leases.entries[key] = 0
+    await fl.async_housekeeping()
+    assert not fl._watching("dad")
+    assert fl.members["dad"]["mode"] == MODE_SIGNIFICANT
+    assert not any(c.get("action") == "reportLocation" for c in fl._pending["dad"])
+    await hass.async_block_till_done()

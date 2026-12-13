@@ -62,7 +62,7 @@ from .const import (
     SOURCE_OWNTRACKS,
     ANSWER_SECONDS,
     RECHECK_SECONDS,
-    STOP_MINUTES,
+    TRACKING_DEFAULTS,
     STORAGE_KEY,
     STORAGE_VERSION,
     WATCH_DEFAULT_MINUTES,
@@ -72,6 +72,8 @@ from .db import PointDB
 from .findmy_service import FindMyService
 from .i18n import from_accept_language
 from .page import render_page
+from .live import LiveLeases
+from .follow import FOLLOW_TST, FollowSync, is_follow
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -102,7 +104,13 @@ class FamilyLocator:
         self.last: dict[str, dict[str, Any]] = {}
         self._recent: dict[str, deque] = {}
         self._pending: dict[str, list[dict[str, Any]]] = {}
-        self.watch_until: dict[str, float] = {}
+        self.watch_until: dict[str, float] = {}  # fixed-duration service/API watches
+        self.live_leases = LiveLeases()
+        self._follow_sync: dict[str, FollowSync] = {}
+        self._live_requested: dict[str, float] = {}
+        self._live_retry: dict[str, float] = {}
+        self._reported_mode: dict[str, tuple[int, int]] = {}
+        self._companion_requested: dict[str, float] = {}
         self._rechecked: dict[str, float] = {}   # when we last woke the phone's Home Assistant app
         self._unreachable: dict[str, float] = {}  # phone didn't answer a check since this time
         self.drive: dict[str, dict[str, Any]] = {}  # drive home by road, per member
@@ -117,6 +125,15 @@ class FamilyLocator:
     @property
     def retention_days(self) -> int:
         return int(self.entry.options.get(CONF_RETENTION_DAYS, DEFAULT_RETENTION_DAYS))
+
+    @property
+    def tracking_options(self) -> dict[str, Any]:
+        return {key: self.entry.options.get(key, default)
+                for key, default in TRACKING_DEFAULTS.items()}
+
+    @property
+    def stop_minutes(self) -> int:
+        return self.tracking_options["tracking_stop_minutes"]
 
     @property
     def move_mph(self) -> float:
@@ -152,7 +169,11 @@ class FamilyLocator:
             if latest:
                 self.last[mid] = latest
             pts = await self.hass.async_add_executor_job(self.db.recent, mid, 900)
-            self._recent[mid] = deque(pts, maxlen=200)
+            self._recent[mid] = deque(pts, maxlen=900)
+            # Viewer leases are deliberately not persisted. Recover ordinary tracking
+            # after a restart or options reload, even if a phone was left in Move.
+            if m.pop("live_override", False) and self.is_owntracks(m):
+                self._set_mode(mid, MODE_MOVE if self._is_moving(mid) else MODE_SIGNIFICANT, force=True)
         now = time.time()
         for token, inv in list(self.data["invites"].items()):
             if inv["expires"] > now and not inv.get("used"):
@@ -204,11 +225,16 @@ class FamilyLocator:
                 changed = True
         if changed:
             await self._save()
+        expired = self.live_leases.prune(now)
         for mid, until in list(self.watch_until.items()):
             if until <= now:
                 self.watch_until.pop(mid)
-                if not self._is_moving(mid):
-                    self._set_mode(mid, MODE_SIGNIFICANT)
+                expired.add(mid)
+        for mid in expired:
+            self._finish_watch(mid, now)
+        for mid in self.members:
+            if self._watching(mid, now):
+                self._request_companion(mid, now)
         if self.safety:
             self.safety.tick(now)
         if self.findmy:
@@ -470,7 +496,7 @@ class FamilyLocator:
         m = self.members[mid]
         if source != SOURCE_OWNTRACKS:
             self._set_mode(mid, MODE_SIGNIFICANT)  # don't leave their OwnTracks phone in live mode
-        self.watch_until.pop(mid, None)
+        self._clear_watches(mid)
         self._rechecked.pop(mid, None)
         self._unreachable.pop(mid, None)
         m["source"] = source
@@ -544,7 +570,7 @@ class FamilyLocator:
             "device_status": None,
         }
         self.members[mid] = m
-        self._recent[mid] = deque(maxlen=200)
+        self._recent[mid] = deque(maxlen=900)
         self._register_member_hook(mid, m)
         await self._save()
         async_dispatcher_send(self.hass, SIGNAL_MEMBER_ADDED, mid)
@@ -564,6 +590,9 @@ class FamilyLocator:
     async def async_remove_member(self, mid: str, delete_history: bool = True) -> None:
         if self.findmy and self.members.get(mid, {}).get("findmy"):
             await self.findmy.async_stop(mid)
+        self._clear_watches(mid)
+        self._pending.pop(mid, None)
+        self._follow_sync.pop(mid, None)
         m = self.members.pop(mid)
         webhook.async_unregister(self.hass, m["webhook_id"])
         await self._delete_cloudhook(m["webhook_id"])
@@ -587,12 +616,20 @@ class FamilyLocator:
             if inv["member"] == mid:
                 await self._drop_invite(token)
         if m.get("connected"):
+            self._clear_watches(mid)
+            self._pending.pop(mid, None)
+            m.pop("follow_sent_radius", None)
+            m["mode"] = MODE_SIGNIFICANT
+            m["platform"] = None
             # New phone / reinstall: issue a fresh secret so the old one stops working.
             webhook.async_unregister(self.hass, m["webhook_id"])
             await self._delete_cloudhook(m["webhook_id"])
             m["webhook_id"] = secrets.token_hex(24)
             m["connected"] = False
             self._register_member_hook(mid, m)
+        self._follow_sync.pop(mid, None)
+        m.pop("follow_sent_radius", None)  # legacy delivery marker is not a confirmation
+        m["follow_setup_managed"] = self.tracking_options["live_follow_setup"]
         # A fresh end-to-end key with every link. It travels only in the link's #fragment, which
         # browsers never send to a server, so no relay (Nabu Casa, Cloudflare) ever sees it.
         m["enc_key"] = new_key()
@@ -644,7 +681,9 @@ class FamilyLocator:
             return web.Response(text=render_page(None, None, ua, lang=lang), content_type="text/html")
         m = self.members[inv["member"]]
         url = await self.async_public_url(m["webhook_id"])
-        cfg = self.owntracks_config(m, url)
+        platform = ("ios" if any(k in ua for k in ("iPhone", "iPad", "iPod"))
+                    else "android" if "Android" in ua else m.get("platform"))
+        cfg = self.owntracks_config(m, url, platform)
         raw = json.dumps(cfg, separators=(",", ":")).encode()
         # OwnTracks wants standard, padded Base64, URL-encoded (+ / = must survive the query string).
         # The page adds the encryption key from the link's #fragment before building its own link.
@@ -669,7 +708,22 @@ class FamilyLocator:
             })
         return out
 
-    def owntracks_config(self, m: dict[str, Any], url: str) -> dict[str, Any]:
+    def _follow_waypoint(self, point: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {
+            "_type": "waypoint", "desc": "+follow",
+            "lat": point["lat"] if point else self.hass.config.latitude,
+            "lon": point["lon"] if point else self.hass.config.longitude,
+            "rad": self.tracking_options["live_follow_radius"],
+            "tst": FOLLOW_TST,  # outside the range of generated HA zone IDs
+        }
+
+    def _manage_follow(self, m: dict[str, Any]) -> bool:
+        o = self.tracking_options
+        return (m.get("platform") == "ios" and self.is_owntracks(m)
+                and (o["live_follow_existing"] or
+                     (o["live_follow_setup"] and m.get("follow_setup_managed"))))
+
+    def owntracks_config(self, m: dict[str, Any], url: str, platform: str | None = None) -> dict[str, Any]:
         cfg = {
             "_type": "configuration",
             "mode": 3,                      # HTTP
@@ -691,6 +745,10 @@ class FamilyLocator:
             "waypoints": self._waypoints(),
             **SIGNIFICANT_CFG,
         }
+        actual_platform = platform if platform is not None else m.get("platform")
+        if self.tracking_options["live_follow_setup"] and actual_platform == "ios":
+            cfg["waypoints"] = [w for w in cfg["waypoints"] if not is_follow(w["desc"])]
+            cfg["waypoints"].append(self._follow_waypoint())
         return cfg
 
     # ---------- incoming locations ----------
@@ -730,6 +788,8 @@ class FamilyLocator:
             m["platform"] = "ios" if ("iOS" in ua or "Darwin" in ua or "CFNetwork" in ua) else ("android" if "ndroid" in ua else None)
 
         changed = False
+        fresh_location = False
+        follow_commands = []
         for msg in msgs:
             if not isinstance(msg, dict):
                 continue
@@ -739,10 +799,30 @@ class FamilyLocator:
                     continue  # someone switched this person to another tracker; the OwnTracks phone is ignored
                 if await self._add_point(mid, msg):
                     changed = True
-                if t == "transition" and msg.get("event") == "leave" and int(time.time()) - int(msg.get("tst") or 0) < BACKFILL_SECONDS:
+                if t == "location" and _fresh_event(msg, int(time.time()), self.last.get(mid)):
+                    mode = msg.get("m")
+                    if type(mode) is int and mode in (-1, 0, 1, 2):
+                        self._reported_mode[mid] = (mode, int(msg["tst"]))
+                    if self._watching(mid) and type(mode) is int and mode != MODE_MOVE:
+                        now = time.time()
+                        if now - self._live_retry.get(mid, 0) >= 15:
+                            self._live_retry[mid] = now
+                            self._set_mode(mid, MODE_MOVE, force=True)
+                    fresh_location = True
+                if (self.tracking_options["tracking_zone_exit"] and t == "transition"
+                        and msg.get("event") == "leave"
+                        and _fresh_event(msg, int(time.time()), self.last.get(mid))):
                     # Leaving a place usually means a trip is starting: go live right away.
                     # The command rides back on this same reply, so iPhones switch instantly.
                     self._set_mode(mid, MODE_MOVE)
+            elif t == "waypoints" and self._manage_follow(m):
+                sync = self._follow_sync.get(mid)
+                if sync is not None:
+                    point = self.last.get(mid)
+                    command = sync.receive(msg.get("waypoints"), self._follow_waypoint(point), time.time())
+                    if command:
+                        follow_commands.append(command)
+                    changed = True
             elif t == "status":
                 m["device_status"] = msg
                 if not m.get("platform"):
@@ -759,6 +839,15 @@ class FamilyLocator:
             await self._save()
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         out = self._reply(mid)
+        if self._manage_follow(m):
+            if fresh_location and not follow_commands:
+                sync = self._follow_sync.setdefault(mid, FollowSync())
+                command = sync.request(time.time())
+                if command:
+                    follow_commands.append(command)
+            out.extend(follow_commands)
+        if self._watching(mid):
+            async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         if out and key and m.get("enc_on"):
             out = [{"_type": "encrypted", "data": encrypt_payload(key, json.dumps(out, separators=(",", ":")))}]
         return web.json_response(out)
@@ -775,6 +864,7 @@ class FamilyLocator:
                 "batt": _int(msg.get("batt")), "bs": _int(msg.get("bs")),
                 "conn": msg.get("conn"),
                 "trig": msg.get("t") or msg.get("event"),
+                "motionactivities": msg.get("motionactivities"),  # RAM only
                 "received": now,
                 "backfilled": 1 if now - tst > BACKFILL_SECONDS else 0,
             }
@@ -789,8 +879,9 @@ class FamilyLocator:
             self.last[mid] = p
         self._unreachable.pop(mid, None)   # we just heard from it
         self._rechecked.pop(mid, None)
-        if not p["backfilled"]:
-            recent = self._recent.setdefault(mid, deque(maxlen=200))
+        if (not p["backfilled"] and p["tst"] <= now + 30
+                and (prev is None or p["tst"] >= prev["tst"])):
+            recent = self._recent.setdefault(mid, deque(maxlen=900))
             prev = recent[-1] if recent and recent[-1]["tst"] < p["tst"] else None
             recent.append(p)
             # Crash check needs OwnTracks' frequent reports; other trackers report too seldom for it.
@@ -806,44 +897,157 @@ class FamilyLocator:
         return max(0.0, float(p["vel"])) * KMH_TO_MPH
 
     def _is_moving(self, mid: str) -> bool:
-        cutoff = time.time() - STOP_MINUTES * 60
-        return any(self._mph(p) >= 5 for p in self._recent.get(mid, ()) if p["tst"] >= cutoff)
+        cutoff = time.time() - self.stop_minutes * 60
+        points = list(self._recent.get(mid, ()))
+        owntracks = self.is_owntracks(self.members[mid])
+        return any(
+            self._mph(p) >= 5 or (
+                owntracks and _owntracks_moving(p, points[i - 1] if i else None, self.tracking_options)
+            )
+            for i, p in enumerate(points) if p["tst"] >= cutoff
+        )
 
     def _auto_mode(self, mid: str, p: dict[str, Any]) -> None:
         m = self.members[mid]
-        if self._mph(p) >= self.move_mph:
+        previous = next((q for q in reversed(self._recent.get(mid, ()))
+                         if q["tst"] < p["tst"]), None)
+        motion = self.is_owntracks(m) and _owntracks_moving(p, previous, self.tracking_options)
+        if self._mph(p) >= self.move_mph or motion:
             self._set_mode(mid, MODE_MOVE)
             return
-        if m.get("mode") == MODE_MOVE and self.watch_until.get(mid, 0) < time.time():
-            pts = [q for q in self._recent.get(mid, ()) if q["tst"] >= p["tst"] - STOP_MINUTES * 60]
+        if m.get("mode") == MODE_MOVE and not self._watching(mid):
+            pts = [q for q in self._recent.get(mid, ()) if q["tst"] >= p["tst"] - self.stop_minutes * 60]
             # Stopped = barely moved for a few minutes (walking still counts as moving).
-            if pts and p["tst"] - pts[0]["tst"] >= (STOP_MINUTES - 1) * 60 and max(
+            if pts and p["tst"] - pts[0]["tst"] >= (self.stop_minutes - 1) * 60 and max(
                 _meters(pts[0], q) for q in pts
-            ) < 75 and all(self._mph(q) < 3 for q in pts):
+            ) < 75 and all(self._mph(q) < 3 for q in pts) and not any(
+                self.is_owntracks(m) and _owntracks_moving(q, pts[i - 1] if i else None, self.tracking_options)
+                for i, q in enumerate(pts)
+            ):
                 self._set_mode(mid, MODE_SIGNIFICANT)
 
-    def _set_mode(self, mid: str, mode: int) -> None:
+    def _set_mode(self, mid: str, mode: int, force: bool = False) -> None:
         m = self.members.get(mid)
-        if m is None or m.get("mode") == mode:
+        if m is None or (m.get("mode") == mode and not force):
             return
         if not self.is_owntracks(m) and mode == MODE_MOVE:
             return  # live mode is an OwnTracks setting; other trackers report at their own pace
         m["mode"] = mode
         cfg = {"_type": "configuration", **(MOVE_CFG if mode == MODE_MOVE else SIGNIFICANT_CFG)}
+        if mode == MODE_MOVE and self._watching(mid):
+            o = self.tracking_options
+            cfg.update(locatorInterval=o["live_interval"], locatorDisplacement=o["live_displacement"],
+                       moveModeLocatorInterval=o["live_android_interval"])
         q = [c for c in self._pending.get(mid, []) if c.get("action") != "setConfiguration"]
-        q.append({"_type": "cmd", "action": "setConfiguration", "configuration": cfg})
+        q.insert(0, {"_type": "cmd", "action": "setConfiguration", "configuration": cfg})
         self._pending[mid] = q
         self.hass.async_create_task(self._save())
 
+    def _watching(self, mid: str, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        return self.watch_until.get(mid, 0) > now or self.live_leases.active(mid, now)
+
+    def _clear_watches(self, mid: str) -> None:
+        self.watch_until.pop(mid, None)
+        self.live_leases.remove(mid)
+        if mid in self.members:
+            self.members[mid].pop("live_override", None)
+        for table in (self._live_requested, self._live_retry, self._reported_mode, self._companion_requested):
+            table.pop(mid, None)
+
+    def _finish_watch(self, mid: str, now: float) -> None:
+        if mid not in self.members or self._watching(mid, now):
+            return
+        self._live_requested.pop(mid, None)
+        self._live_retry.pop(mid, None)
+        self._companion_requested.pop(mid, None)
+        self._pending[mid] = [c for c in self._pending.get(mid, []) if c.get("action") != "reportLocation"]
+        if self.members[mid].pop("live_override", False) and self.is_owntracks(self.members[mid]):
+            mode = MODE_MOVE if self._is_moving(mid) else MODE_SIGNIFICANT
+            self._set_mode(mid, mode, force=True)  # restore ordinary tracking parameters
+        async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
+
+    def _request_companion(self, mid: str, now: float) -> None:
+        # Only the explicitly selected mobile_app tracker is eligible. Never guess which
+        # of several phones belongs to a person; never mix fallback fixes into OwnTracks history.
+        m = self.members.get(mid)
+        if not m or not self.tracking_options["live_companion_request"]:
+            return
+        source = self.source_of(m)
+        if not source.startswith("device_tracker.") or self.source_kind(source) != "app":
+            return
+        if now - self._companion_requested.get(mid, 0) < 60:
+            return
+        p = self.last.get(mid)
+        if p and now - p["tst"] < self.tracking_options["live_stale_seconds"]:
+            return
+        entry = er.async_get(self.hass).async_get(source)
+        if not entry or not entry.device_id:
+            return
+        dev = dr.async_get(self.hass).async_get(entry.device_id)
+        candidates = [source.split(".", 1)[1]]
+        if dev:
+            candidates.append(slugify(dev.name_by_user or dev.name or ""))
+        for candidate in candidates:
+            svc = "mobile_app_" + candidate
+            if candidate and self.hass.services.has_service("notify", svc):
+                self._companion_requested[mid] = now
+                self.hass.async_create_task(self.hass.services.async_call(
+                    "notify", svc, {"message": "request_location_update"}, blocking=False))
+                break
+
+    def _start_watch(self, mid: str, now: float, was_active: bool) -> None:
+        if not was_active:
+            self._live_requested[mid] = now
+        if self.is_owntracks(self.members[mid]):
+            first_override = not self.members[mid].get("live_override")
+            self.members[mid]["live_override"] = True
+            p = self.last.get(mid)
+            stale = not p or now - p["tst"] >= self.tracking_options["live_stale_seconds"]
+            retry = stale and now - self._live_retry.get(mid, 0) >= 60
+            if retry:
+                self._live_retry[mid] = now
+            self._set_mode(mid, MODE_MOVE, force=not was_active or first_override or retry)
+            if not was_active or stale:
+                q = self._pending.setdefault(mid, [])
+                if not any(c.get("action") == "reportLocation" for c in q):
+                    q.append({"_type": "cmd", "action": "reportLocation"})
+        self._request_companion(mid, now)
+        async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
+
     def watch(self, mid: str, minutes: int = WATCH_DEFAULT_MINUTES) -> None:
-        """Someone is watching this person live: high accuracy for a while."""
-        self.watch_until[mid] = time.time() + minutes * 60
-        self._set_mode(mid, MODE_MOVE)
-        q = self._pending.setdefault(mid, [])
-        if not any(c.get("action") == "reportLocation" for c in q):
-            q.append({"_type": "cmd", "action": "reportLocation"})
+        """Backward-compatible timed watch; independent of dashboard leases."""
+        now = time.time()
+        active = self._watching(mid, now)
+        self.watch_until[mid] = max(self.watch_until.get(mid, 0), now + minutes * 60)
+        self._start_watch(mid, now, active)
+
+    def watch_session(self, mid: str, user: str, session: str, stop: bool = False) -> None:
+        now = time.time()
+        if stop:
+            if self.live_leases.stop(mid, user, session):
+                self._finish_watch(mid, now)
+            return
+        active = self._watching(mid, now)
+        self.live_leases.renew(mid, user, session, now)
+        self._start_watch(mid, now, active)
+
+    def live_phase(self, mid: str) -> str:
+        if not self._watching(mid):
+            return "idle"
+        if not self.is_owntracks(self.members[mid]):
+            return "external"
+        if any(c.get("action") == "setConfiguration" for c in self._pending.get(mid, [])):
+            return "pending"
+        mode, stamp = self._reported_mode.get(mid, (None, 0))
+        if mode == MODE_MOVE and stamp >= int(self._live_requested.get(mid, 0)) and time.time() - stamp <= 120:
+            return "confirmed"
+        return "unconfirmed"
 
     def _reply(self, mid: str) -> list[dict[str, Any]]:
+        now = time.time()
+        if mid in self._live_requested and not self._watching(mid, now):
+            self._finish_watch(mid, now)
         out = self._pending.pop(mid, [])
         # Share everyone else's latest position so the OwnTracks map shows the family too.
         for other, om in self.members.items():
@@ -916,7 +1120,11 @@ class FamilyLocator:
             "id": mid, "name": m["name"], "tid": m["tid"], "kid": m.get("kid", False),
             "person": m.get("person"), "platform": m.get("platform"),
             "connected": m.get("connected", False), "mode": "move" if m.get("mode") == MODE_MOVE else "battery_saver",
-            "watching": self.watch_until.get(mid, 0) > time.time(),
+            "watching": self._watching(mid),
+            "live_phase": self.live_phase(mid),
+            "follow_sync": (self._follow_sync[mid].state if mid in self._follow_sync
+                            else "pending") if self._manage_follow(m) else "disabled",
+            "live_stale_seconds": self.tracking_options["live_stale_seconds"],
             "invite_pending": any(i["member"] == mid for i in self.data["invites"].values()),
             "encrypted": bool(m.get("enc_on")) and self.is_owntracks(m),
             "source": self.source_of(m),
@@ -957,6 +1165,44 @@ def _meters(a: dict[str, Any], b: dict[str, Any]) -> float:
     lat1, lon1, lat2, lon2 = map(math.radians, (a["lat"], a["lon"], b["lat"], b["lon"]))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 12_742_000 * math.asin(math.sqrt(h))
+
+
+def _fresh_event(msg: dict[str, Any], now: int, last: dict[str, Any] | None) -> bool:
+    try:
+        tst = int(msg.get("tst") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return -30 <= now - tst < BACKFILL_SECONDS and (last is None or tst >= last["tst"])
+
+
+def _owntracks_moving(p: dict[str, Any], previous: dict[str, Any] | None,
+                      options: dict[str, Any] | None = None) -> bool:
+    """Optional slow-motion detection; independent of zones and database schema."""
+    o = {**TRACKING_DEFAULTS, **(options or {})}
+    if p.get("backfilled") or p.get("trig") in ("findmy", "tracker"):
+        return False
+    acc = _num(p.get("acc"))
+    if acc is None or not 0 < acc <= o["tracking_max_accuracy"]:
+        return False
+    if previous is not None and p["tst"] <= previous["tst"]:
+        return False
+    if o["tracking_follow"] and p.get("trig") == "C":
+        return True
+    activities = p.get("motionactivities")
+    if o["tracking_activity"] and isinstance(activities, list) and acc <= 50:
+        if (any(a in ("walking", "running", "cycling", "automotive") for a in activities)
+                and "stationary" not in activities):
+            return True
+    if not o["tracking_displacement"] or previous is None:
+        return False
+    if not 10 <= p["tst"] - previous["tst"] <= 900:
+        return False
+    if previous.get("trig") in ("findmy", "tracker"):
+        return False
+    old_acc = _num(previous.get("acc"))
+    if old_acc is None or not 0 < old_acc <= o["tracking_max_accuracy"]:
+        return False
+    return _meters(previous, p) >= max(o["tracking_min_distance"], acc + old_acc + 20)
 
 
 def _seen(st: State) -> float | None:

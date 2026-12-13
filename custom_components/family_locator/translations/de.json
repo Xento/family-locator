@@ -18,7 +18,22 @@
         "data": {
           "retention_days": "Standortverlauf aufbewahren (Tage)",
           "move_speed_mph": "Handys ab dieser Geschwindigkeit auf Live-Ortung umschalten (mph; 15 mph sind etwa 24 km/h)",
-          "crash_check": "Unfallprüfung (fragt nach einem möglichen Unfall „Alles in Ordnung?“ und alarmiert dann die Familie)"
+          "crash_check": "Unfallprüfung (fragt nach einem möglichen Unfall „Alles in Ordnung?“ und alarmiert dann die Familie)",
+          "tracking_zone_exit": "Live-Tracking beim Verlassen einer gespeicherten Zone",
+          "tracking_follow": "Live-Tracking bei OwnTracks-+follow-Ereignissen (iOS; Region erforderlich)",
+          "tracking_activity": "Live-Tracking bei erkannter Bewegungsaktivität (iOS)",
+          "tracking_displacement": "Live-Tracking bei GPS-Positionsänderung",
+          "tracking_min_distance": "Mindestentfernung (m)",
+          "tracking_max_accuracy": "Maximale GPS-Ungenauigkeit für zusätzliche Auslöser (m)",
+          "tracking_stop_minutes": "Zeitfenster für Stillstandserkennung (Minuten)",
+          "live_follow_setup": "+follow-Region bei neuen iPhone-Einrichtungslinks hinzufügen",
+          "live_follow_existing": "+follow bei vorhandenen iPhones aktualisieren (ersetzt vorhandene +follow-Region)",
+          "live_follow_radius": "+follow-Radius (m)",
+          "live_interval": "OwnTracks Live-Ortungsintervall iOS (s)",
+          "live_displacement": "OwnTracks Live-Mindestdistanz (m)",
+          "live_android_interval": "Live-Intervall Android (s; 2 s für Unfallprüfung empfohlen)",
+          "live_stale_seconds": "Warnung bei GPS-Position älter als (s)",
+          "live_companion_request": "Standort bei ausgewählten Home-Assistant-Companion-Trackern aktiv anfordern (optional)"
         }
       }
     }

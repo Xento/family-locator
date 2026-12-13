@@ -18,7 +18,22 @@
         "data": {
           "retention_days": "Conservar el historial de ubicaciones durante (días)",
           "move_speed_mph": "Cambiar los teléfonos a seguimiento en directo por encima de esta velocidad (mph; 15 mph son unos 24 km/h)",
-          "crash_check": "Comprobación de accidente (pregunta «¿Estás bien?» tras un posible accidente y luego avisa a la familia)"
+          "crash_check": "Comprobación de accidente (pregunta «¿Estás bien?» tras un posible accidente y luego avisa a la familia)",
+          "tracking_zone_exit": "Live tracking when leaving a saved zone",
+          "tracking_follow": "Live tracking on OwnTracks +follow events (iOS; region must exist)",
+          "tracking_activity": "Live tracking on detected motion activities (iOS)",
+          "tracking_displacement": "Live tracking on GPS displacement",
+          "tracking_min_distance": "Minimum displacement (m)",
+          "tracking_max_accuracy": "Maximum GPS uncertainty for additional triggers (m)",
+          "tracking_stop_minutes": "Stop detection window (minutes)",
+          "live_follow_setup": "Add +follow region to new iPhone setup links",
+          "live_follow_existing": "Update +follow on existing iPhones (replaces any existing +follow region)",
+          "live_follow_radius": "+follow radius (m)",
+          "live_interval": "Live OwnTracks iOS location interval (s)",
+          "live_displacement": "Live OwnTracks location displacement (m)",
+          "live_android_interval": "Live Android interval (s; 2 s recommended for crash check)",
+          "live_stale_seconds": "Warn when GPS fix is older than (s)",
+          "live_companion_request": "Request location on selected Home Assistant Companion trackers (optional)"
         }
       }
     }
