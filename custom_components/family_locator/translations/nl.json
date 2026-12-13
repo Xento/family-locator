@@ -18,7 +18,12 @@
         "data": {
           "retention_days": "Locatiegeschiedenis bewaren (dagen)",
           "move_speed_mph": "Telefoons boven deze snelheid op live volgen zetten (mph; 15 mph is ongeveer 24 km/h)",
-          "crash_check": "Ongevalscontrole (vraagt \"Gaat het goed?\" na een mogelijk ongeval en waarschuwt daarna de familie)"
+          "crash_check": "Ongevalscontrole (vraagt \"Gaat het goed?\" na een mogelijk ongeval en waarschuwt daarna de familie)",
+          "live_interval": "Live tracking: iOS reporting interval (seconds)",
+          "live_displacement": "Live tracking: iOS displacement (metres)",
+          "live_android_interval": "Live tracking: Android location interval (seconds)",
+          "live_stale_seconds": "Live view: mark location as stale after (seconds)",
+          "live_companion_request": "Request location updates for selected Home Assistant Companion trackers during live viewing"
         }
       }
     }

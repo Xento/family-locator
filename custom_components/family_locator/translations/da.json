@@ -18,7 +18,12 @@
         "data": {
           "retention_days": "Gem placeringshistorik i (dage)",
           "move_speed_mph": "Skift telefoner til live-sporing over denne hastighed (mph; 15 mph er ca. 24 km/t)",
-          "crash_check": "Ulykkestjek (spørger \"Er du OK?\" efter en mulig ulykke og advarer derefter familien)"
+          "crash_check": "Ulykkestjek (spørger \"Er du OK?\" efter en mulig ulykke og advarer derefter familien)",
+          "live_interval": "Live tracking: iOS reporting interval (seconds)",
+          "live_displacement": "Live tracking: iOS displacement (metres)",
+          "live_android_interval": "Live tracking: Android location interval (seconds)",
+          "live_stale_seconds": "Live view: mark location as stale after (seconds)",
+          "live_companion_request": "Request location updates for selected Home Assistant Companion trackers during live viewing"
         }
       }
     }

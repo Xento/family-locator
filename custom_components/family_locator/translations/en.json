@@ -19,7 +19,12 @@
           "retention_days": "Keep location history for (days)",
           "move_speed_mph": "Switch phones to live tracking above this speed (mph; 15 mph is about 24 km/h)",
           "speeding_mph": "Count it as speeding at or above this speed (mph)",
-          "crash_check": "Crash check (ask \"Are you OK?\" after a possible crash, then alert the family)"
+          "crash_check": "Crash check (ask \"Are you OK?\" after a possible crash, then alert the family)",
+          "live_interval": "Live tracking: iOS reporting interval (seconds)",
+          "live_displacement": "Live tracking: iOS displacement (metres)",
+          "live_android_interval": "Live tracking: Android location interval (seconds)",
+          "live_stale_seconds": "Live view: mark location as stale after (seconds)",
+          "live_companion_request": "Request location updates for selected Home Assistant Companion trackers during live viewing"
         }
       }
     }

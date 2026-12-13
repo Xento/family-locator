@@ -20,6 +20,8 @@ from .const import (
     DEFAULT_RETENTION_DAYS,
     DEFAULT_SPEEDING_MPH,
     DOMAIN,
+    LIVE_DEFAULTS,
+    LIVE_RANGES,
 )
 
 
@@ -67,7 +69,7 @@ class FamilyLocatorConfigFlow(ConfigFlow, domain=DOMAIN):
 class FamilyLocatorOptions(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
         o = self.config_entry.options
         return self.async_show_form(
             step_id="init",
@@ -79,5 +81,10 @@ class FamilyLocatorOptions(OptionsFlow):
                 vol.Required(CONF_CRASH_CHECK, default=o.get(CONF_CRASH_CHECK, DEFAULT_CRASH_CHECK)): bool,
                 vol.Required(CONF_SPEEDING_MPH, default=o.get(CONF_SPEEDING_MPH, DEFAULT_SPEEDING_MPH)):
                     vol.All(vol.Coerce(int), vol.Range(min=30, max=120)),
+                **{
+                    vol.Required(key, default=o.get(key, default)):
+                        bool if isinstance(default, bool) else vol.All(vol.Coerce(int), vol.Range(min=LIVE_RANGES[key][0], max=LIVE_RANGES[key][1]))
+                    for key, default in LIVE_DEFAULTS.items()
+                },
             }),
         )

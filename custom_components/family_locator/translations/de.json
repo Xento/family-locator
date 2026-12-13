@@ -18,7 +18,12 @@
         "data": {
           "retention_days": "Standortverlauf aufbewahren (Tage)",
           "move_speed_mph": "Handys ab dieser Geschwindigkeit auf Live-Ortung umschalten (mph; 15 mph sind etwa 24 km/h)",
-          "crash_check": "Unfallprüfung (fragt nach einem möglichen Unfall „Alles in Ordnung?“ und alarmiert dann die Familie)"
+          "crash_check": "Unfallprüfung (fragt nach einem möglichen Unfall „Alles in Ordnung?“ und alarmiert dann die Familie)",
+          "live_interval": "Live-Tracking: iOS-Meldeintervall (Sekunden)",
+          "live_displacement": "Live-Tracking: iOS-Mindestentfernung (Meter)",
+          "live_android_interval": "Live-Tracking: Android-Standortintervall (Sekunden)",
+          "live_stale_seconds": "Live-Ansicht: Standort als veraltet markieren nach (Sekunden)",
+          "live_companion_request": "Standortanforderungen an ausgewählte Home-Assistant-Companion-Tracker während der Live-Ansicht senden"
         }
       }
     }

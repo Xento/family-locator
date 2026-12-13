@@ -18,7 +18,12 @@
         "data": {
           "retention_days": "Säilytä sijaintihistoria (päivää)",
           "move_speed_mph": "Vaihda puhelimet live-seurantaan tämän nopeuden yläpuolella (mph; 15 mph on noin 24 km/h)",
-          "crash_check": "Onnettomuustarkistus (kysyy ”Oletko kunnossa?” mahdollisen onnettomuuden jälkeen ja hälyttää sitten perheen)"
+          "crash_check": "Onnettomuustarkistus (kysyy ”Oletko kunnossa?” mahdollisen onnettomuuden jälkeen ja hälyttää sitten perheen)",
+          "live_interval": "Live tracking: iOS reporting interval (seconds)",
+          "live_displacement": "Live tracking: iOS displacement (metres)",
+          "live_android_interval": "Live tracking: Android location interval (seconds)",
+          "live_stale_seconds": "Live view: mark location as stale after (seconds)",
+          "live_companion_request": "Request location updates for selected Home Assistant Companion trackers during live viewing"
         }
       }
     }

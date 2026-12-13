@@ -19,7 +19,12 @@
           "retention_days": "Konum geçmişini sakla (gün)",
           "move_speed_mph": "Bu hızın üzerinde telefonları canlı takibe geçir (mph; 15 mph yaklaşık 24 km/s)",
           "speeding_mph": "Bu hızda veya üzerinde hız ihlali say (mph)",
-          "crash_check": "Kaza kontrolü (olası bir kazadan sonra \"İyi misin?\" diye sor, sonra aileyi uyar)"
+          "crash_check": "Kaza kontrolü (olası bir kazadan sonra \"İyi misin?\" diye sor, sonra aileyi uyar)",
+          "live_interval": "Live tracking: iOS reporting interval (seconds)",
+          "live_displacement": "Live tracking: iOS displacement (metres)",
+          "live_android_interval": "Live tracking: Android location interval (seconds)",
+          "live_stale_seconds": "Live view: mark location as stale after (seconds)",
+          "live_companion_request": "Request location updates for selected Home Assistant Companion trackers during live viewing"
         }
       }
     }

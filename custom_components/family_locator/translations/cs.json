@@ -18,7 +18,12 @@
         "data": {
           "retention_days": "Uchovávat historii polohy po dobu (dny)",
           "move_speed_mph": "Přepnout telefony na živé sledování nad touto rychlostí (mph; 15 mph je asi 24 km/h)",
-          "crash_check": "Kontrola nehody (po možné nehodě se zeptá „Jsi v pořádku?“ a pak upozorní rodinu)"
+          "crash_check": "Kontrola nehody (po možné nehodě se zeptá „Jsi v pořádku?“ a pak upozorní rodinu)",
+          "live_interval": "Live tracking: iOS reporting interval (seconds)",
+          "live_displacement": "Live tracking: iOS displacement (metres)",
+          "live_android_interval": "Live tracking: Android location interval (seconds)",
+          "live_stale_seconds": "Live view: mark location as stale after (seconds)",
+          "live_companion_request": "Request location updates for selected Home Assistant Companion trackers during live viewing"
         }
       }
     }

@@ -1,0 +1,9 @@
+# Continuous live tracking
+
+Based on v0.7.0. The official +follow setup, Companion recheck fix, encrypted HTTP reply object, driving reports, user preferences and other release features are retained. This branch does not depend on adaptive movement detection, follow-region reconciliation, custom authentication or multi-source tracking.
+
+A visible live card renews a per-user, per-tab watch every 25 seconds. Closing or hiding it releases its session; if the request cannot be delivered, the server lease expires after 90 seconds (housekeeping checks every 30 seconds). Other viewers and existing fixed-duration service watches remain independent. Once no session remains, ordinary mode and reporting parameters are restored. Options are in Settings > Devices & services > Family Locator > Configure. Defaults: iOS interval 5 s, displacement 15 m, Android interval 2 s, stale indication 30 s. Optional location requests to explicitly selected Companion trackers are disabled by default and throttled to once per minute.
+
+The card displays actual reported GPS age separately from sensor check-ins, marks stale speed and motion unknown, and interpolates markers over 650 ms between received coordinates without predicting movement. Live trails can refresh after 15 seconds if new data exists; other histories retain the normal 60-second minimum. Fresh OwnTracks reports with monitoring field m=2 can confirm Move mode. Older apps may omit that field. HTTP requests only deliver commands on the next inbound report, and iOS can delay fixes. The 30-second stale threshold is a display warning, not a guarantee of updates or evidence the phone is offline. No GPS positions are fabricated. Fixed-duration service and API watches remain supported.
+
+Test with two tabs, revoked permissions, closing/hiding the card, restart, a locked iPhone, Android, loss of network and the existing encrypted-response tests. No physical-device verification has been performed.

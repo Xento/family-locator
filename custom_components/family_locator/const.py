@@ -28,6 +28,19 @@ STOP_MINUTES = 4            # below walking speed this long -> back to battery-s
 STALE_MINUTES = 35          # no report this long while moving -> "no signal"
 BACKFILL_SECONDS = 300      # point delivered this late -> backfilled
 WATCH_DEFAULT_MINUTES = 15
+LIVE_DEFAULTS = {
+    "live_interval": 5,
+    "live_displacement": 15,
+    "live_android_interval": 2,
+    "live_stale_seconds": 30,
+    "live_companion_request": False,
+}
+LIVE_RANGES = {
+    "live_interval": (2, 60),
+    "live_displacement": (5, 100),
+    "live_android_interval": (1, 60),
+    "live_stale_seconds": (10, 300),
+}
 RECHECK_SECONDS = 30 * 60   # parked and quiet this long -> wake the phone's Home Assistant app
 ANSWER_SECONDS = 5 * 60     # no answer within this -> "No signal" (or "Phone dead" if battery <= 5%)
 
