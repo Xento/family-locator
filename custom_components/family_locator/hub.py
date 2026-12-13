@@ -6,6 +6,7 @@ import base64
 import html
 import json
 import logging
+import hashlib
 import math
 import re
 import secrets
@@ -881,6 +882,7 @@ class FamilyLocator:
         changed = False
         fresh_location = False
         follow_commands = []
+        follow_tag = hashlib.sha256(str(mid).encode()).hexdigest()[:10]
         custom_ready = False
         for msg in msgs:
             if not isinstance(msg, dict):
@@ -912,9 +914,19 @@ class FamilyLocator:
                     self._set_mode(mid, MODE_MOVE)
             elif t == "waypoints" and self._manage_follow(m):
                 sync = self._follow_sync.get(mid)
+                inventory = msg.get("waypoints")
+                _LOGGER.info("FollowSync device=%s inventory=received pending=%s", follow_tag,
+                             sync is not None and sync.requested is not None)
                 if sync is not None:
                     point = self.last.get(mid)
                     command = sync.receive(msg.get("waypoints"), self._follow_waypoint(point), time.time())
+                    if isinstance(inventory, list):
+                        present = any(isinstance(w, dict) and is_follow(w.get("desc"))
+                                      for w in inventory)
+                    else:
+                        present = None
+                    _LOGGER.info("FollowSync device=%s present=%s state=%s",
+                                 follow_tag, present, sync.state)
                     if command:
                         follow_commands.append(command)
                     changed = True
@@ -937,7 +949,10 @@ class FamilyLocator:
         if self._manage_follow(m):
             if fresh_location and not follow_commands:
                 sync = self._follow_sync.setdefault(mid, FollowSync())
+                previous = sync.state
                 command = sync.request(time.time())
+                if previous == "checking" and sync.state == "unconfirmed":
+                    _LOGGER.info("FollowSync device=%s inventory=timeout", follow_tag)
                 if command:
                     follow_commands.append(command)
             out.extend(follow_commands)
@@ -956,7 +971,11 @@ class FamilyLocator:
             async_dispatcher_send(self.hass, SIGNAL_MEMBER_UPDATED.format(mid))
         if out and key and m.get("enc_on"):
             out = [{"_type": "encrypted", "data": encrypt_payload(key, json.dumps(out, separators=(",", ":")))}]
-        return web.json_response(out)
+        response = web.json_response(out)
+        for follow_cmd in follow_commands:
+            _LOGGER.info("FollowSync device=%s response_action=%s",
+                         follow_tag, follow_cmd["action"])
+        return response
 
     async def _add_point(self, mid: str, msg: dict[str, Any]) -> bool:
         now = int(time.time())
