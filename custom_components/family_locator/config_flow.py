@@ -9,7 +9,8 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.network import NoURLAvailableError, get_url
-from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, SelectSelector, SelectSelectorConfig
+from .proxy_auth import validate_auth, parse_members
 
 from .custom_config import parse_custom_config
 
@@ -18,6 +19,12 @@ from .const import (
     CONF_OWNTRACKS_CUSTOM,
     CONF_OWNTRACKS_CUSTOM_REMOTE,
     CONF_OWNTRACKS_CUSTOM_REVISION,
+    CONF_PROXY_AUTH_MODE,
+    CONF_PROXY_AUTH_USER,
+    CONF_PROXY_AUTH_PASSWORD,
+    CONF_PROXY_AUTH_HEADERS,
+    CONF_PROXY_AUTH_MEMBERS,
+    CONF_PROXY_AUTH_REMOTE,
     CONF_MOVE_SPEED_MPH,
     CONF_RETENTION_DAYS,
     DEFAULT_CRASH_CHECK,
@@ -78,8 +85,23 @@ class FamilyLocatorOptions(OptionsFlow):
                 parse_custom_config(user_input.get(CONF_OWNTRACKS_CUSTOM, ""))
             except (ValueError, RecursionError, UnicodeError):
                 errors[CONF_OWNTRACKS_CUSTOM] = "invalid_owntracks_custom"
-            else:
-                return self.async_create_entry(data={**self.config_entry.options, **user_input})
+            try:
+                profile = validate_auth({
+                    "mode": user_input.get(CONF_PROXY_AUTH_MODE, "unchanged"),
+                    "username": user_input.get(CONF_PROXY_AUTH_USER, ""),
+                    "password": user_input.get(CONF_PROXY_AUTH_PASSWORD, ""),
+                    "headers": user_input.get(CONF_PROXY_AUTH_HEADERS, ""),
+                })
+                parse_members(user_input.get(CONF_PROXY_AUTH_MEMBERS, ""))
+            except (ValueError, RecursionError, UnicodeError):
+                errors[CONF_PROXY_AUTH_MODE] = "invalid_proxy_auth"
+            if not errors:
+                return self.async_create_entry(data={
+                    **self.config_entry.options, **user_input,
+                    CONF_PROXY_AUTH_USER: profile["username"],
+                    CONF_PROXY_AUTH_PASSWORD: profile["password"],
+                    CONF_PROXY_AUTH_HEADERS: profile["headers"],
+                })
         o = user_input if user_input is not None else self.config_entry.options
         return self.async_show_form(
             step_id="init",
@@ -90,6 +112,19 @@ class FamilyLocatorOptions(OptionsFlow):
                 vol.Required(CONF_MOVE_SPEED_MPH, default=o.get(CONF_MOVE_SPEED_MPH, DEFAULT_MOVE_SPEED_MPH)):
                     vol.All(vol.Coerce(int), vol.Range(min=3, max=60)),
                 vol.Required(CONF_CRASH_CHECK, default=o.get(CONF_CRASH_CHECK, DEFAULT_CRASH_CHECK)): bool,
+                vol.Required(CONF_PROXY_AUTH_MODE, default=o.get(CONF_PROXY_AUTH_MODE, "unchanged")):
+                    SelectSelector(SelectSelectorConfig(
+                        options=["unchanged", "none", "basic", "headers", "mtls"],
+                        translation_key="proxy_auth_mode",
+                    )),
+                vol.Optional(CONF_PROXY_AUTH_USER, default=o.get(CONF_PROXY_AUTH_USER, "")): str,
+                vol.Optional(CONF_PROXY_AUTH_PASSWORD, default=o.get(CONF_PROXY_AUTH_PASSWORD, "")):
+                    TextSelector(TextSelectorConfig(type="password")),
+                vol.Optional(CONF_PROXY_AUTH_HEADERS, default=o.get(CONF_PROXY_AUTH_HEADERS, "")):
+                    TextSelector(TextSelectorConfig(multiline=True)),
+                vol.Optional(CONF_PROXY_AUTH_MEMBERS, default=o.get(CONF_PROXY_AUTH_MEMBERS, "")):
+                    TextSelector(TextSelectorConfig(multiline=True)),
+                vol.Required(CONF_PROXY_AUTH_REMOTE, default=o.get(CONF_PROXY_AUTH_REMOTE, False)): bool,
                 vol.Optional(CONF_OWNTRACKS_CUSTOM, default=o.get(CONF_OWNTRACKS_CUSTOM, "")):
                     TextSelector(TextSelectorConfig(multiline=True)),
                 vol.Required(CONF_OWNTRACKS_CUSTOM_REMOTE, default=o.get(CONF_OWNTRACKS_CUSTOM_REMOTE, False)): bool,

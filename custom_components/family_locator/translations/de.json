@@ -36,12 +36,19 @@
           "live_companion_request": "Standort bei ausgewählten Home-Assistant-Companion-Trackern aktiv anfordern (optional)",
           "owntracks_custom_config": "Zusätzliche OwnTracks-Konfiguration (JSON)",
           "owntracks_custom_remote": "Zusätzliche Konfiguration an vorhandene verschlüsselte OwnTracks-Geräte senden",
-          "owntracks_custom_revision": "Konfigurationsrevision (zum erneuten Senden erhöhen)"
+          "owntracks_custom_revision": "Konfigurationsrevision (zum erneuten Senden erhöhen)",
+          "proxy_auth_mode": "Reverse-Proxy-Authentifizierung",
+          "proxy_auth_user": "Basic-Auth-Benutzername",
+          "proxy_auth_password": "Basic-Auth-Passwort",
+          "proxy_auth_headers": "HTTP-Header (iOS, ein Header pro Zeile)",
+          "proxy_auth_members": "Individuelle Authentifizierung pro Mitglied (JSON)",
+          "proxy_auth_remote": "Authentifizierung bestehender verschlüsselter Geräte aktualisieren (Verbindungsverlust möglich)"
         }
       }
     },
     "error": {
-      "invalid_owntracks_custom": "Ungültige JSON-Konfiguration, geschützter Parameter oder ungültiger HTTP-Header. Siehe Dokumentation."
+      "invalid_owntracks_custom": "Ungültige JSON-Konfiguration, geschützter Parameter oder ungültiger HTTP-Header. Siehe Dokumentation.",
+      "invalid_proxy_auth": "Ungültige Authentifizierungseinstellungen. Prüfe Benutzername, Passwort, Header und Mitglieder-JSON."
     }
   },
   "services": {
@@ -67,6 +74,17 @@
           "name": "Mitglied",
           "description": "Family Locator-Mitglieds-ID"
         }
+      }
+    }
+  },
+  "selector": {
+    "proxy_auth_mode": {
+      "options": {
+        "unchanged": "Unverändert / Custom-JSON",
+        "none": "Keine Proxy-Authentifizierung",
+        "basic": "HTTP Basic Auth",
+        "headers": "HTTP-Header (iOS)",
+        "mtls": "Client-Zertifikat (Android, manuelle Auswahl)"
       }
     }
   }

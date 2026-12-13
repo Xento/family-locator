@@ -357,5 +357,7 @@
   "Move mode confirmed": "Move-Modus bestätigt",
   "Move mode not confirmed": "Move-Modus nicht bestätigt",
   "External tracker": "Externer Tracker",
-  "Motion unknown": "Bewegung unbekannt"
+  "Motion unknown": "Bewegung unbekannt",
+  "Android client certificate required": "Android-Client-Zertifikat erforderlich",
+  "Install the PKCS#12 client certificate in Android's credential store, then select it in OwnTracks connection settings. Use OwnTracks 2.5.2 or newer. Do not disable certificate validation.": "Installiere das PKCS#12-Client-Zertifikat im Android-Anmeldedatenspeicher und wähle es in den OwnTracks-Verbindungseinstellungen aus. Verwende OwnTracks 2.5.2 oder neuer. Deaktiviere nicht die Zertifikatsprüfung."
 }
