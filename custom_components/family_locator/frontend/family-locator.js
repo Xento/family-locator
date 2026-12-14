@@ -802,7 +802,10 @@
       }));
       r.querySelectorAll('.modes button').forEach((b) => b.addEventListener('click', () => this._setMode(b.dataset.m)));
       r.querySelector('.recenter').addEventListener('click', () => {
-        if (!this._person && !this._trip) this._autoFrame = true;
+        if (!this._person && !this._trip) {
+          this._autoFrame = true;
+          this._frameZoomInAt = null;
+        }
         this._draw(true);
       });
       r.querySelector('.side').addEventListener('click', (e) => this._sideClick(e));
@@ -1235,17 +1238,19 @@
       if (!n) return;
       const ne = b.getNorthEast(), sw = b.getSouthWest();
       const deep = this._mode === '3d';
-      if (Math.abs(ne.lat - sw.lat) < 0.0005 && Math.abs(ne.lng - sw.lng) < 0.0005) {
-        const camera = { center: b.getCenter(), zoom: deep ? 16.5 : 15 };
-        if (automatic) this._easeFrame(camera);
-        else map.easeTo({ ...camera, duration: 800 });
+      const overview = !this._person && !trip;
+      if (!overview && Math.abs(ne.lat - sw.lat) < 0.0005 && Math.abs(ne.lng - sw.lng) < 0.0005) {
+        map.easeTo({ center: b.getCenter(), zoom: deep ? 16.5 : 15, duration: 800 });
         return;
       }
       const card = this._root.querySelector('.tripcard');
       // Room for the status label above each pin and the name below it.
       const bottom = card.classList.contains('show') ? card.offsetHeight + 40 : 70;
       const options = { padding: { top: 110, bottom, left: 90, right: 90 }, maxZoom: deep ? 17 : 15.5 };
-      if (automatic) this._easeFrame(map.cameraForBounds(b, options));
+      if (automatic) {
+        const bearing = map.getBearing();
+        this._easeFrame(map.cameraForBounds(b, { ...options, bearing }));
+      }
       else map.fitBounds(b, { ...options, duration: 800 });
     }
 
@@ -1253,10 +1258,25 @@
       if (!camera) return;
       const map = this._mapObj;
       const shift = map.project(camera.center).dist(map.project(map.getCenter()));
-      const zoom = Math.abs(camera.zoom - map.getZoom());
-      // Ignore GPS jitter and tiny changes in the framing.
-      if (shift < 32 && zoom < 0.18) return;
-      map.easeTo({ ...camera, bearing: map.getBearing(), pitch: map.getPitch(), duration: 1000 });
+      const zoom = camera.zoom - map.getZoom();
+      const now = performance.now();
+      if (zoom < 0.3) this._frameZoomInAt = null;
+      if (shift < 32 && Math.abs(zoom) < 0.3) return;
+      if (zoom >= 0.3) {
+        // Wait for a sustained smaller extent before zooming back in.
+        this._frameZoomInAt ??= now;
+        if (now - this._frameZoomInAt < 2200) {
+          if (!this._frameTimer) this._frameTimer = setTimeout(() => {
+            this._frameTimer = null;
+            if (this.isConnected && this._autoFrame && this._vis !== false
+                && !this._person && !this._trip && !map.isMoving()) this._fit(null, this._persons, true);
+          }, 2250 - (now - this._frameZoomInAt));
+          return;
+        }
+      }
+      this._frameZoomInAt = null;
+      map.easeTo({ ...camera, bearing: map.getBearing(), pitch: map.getPitch(),
+        duration: 1600, easing: (t) => t * t * (3 - 2 * t) });
     }
 
     /* ---------- history + trips ---------- */
