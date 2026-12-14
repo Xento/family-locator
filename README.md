@@ -251,7 +251,7 @@ Family Locator is free and always will be. **If you'd like to support this proje
 </p>
 
 To hide the Family Locator title and back button on a dashboard card (keeping
-the time range as an overlay on the map), add this to its card configuration:
+the time range beside the People heading), add this to its card configuration:
 
 ```yaml
 type: custom:people-map-card

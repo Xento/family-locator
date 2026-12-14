@@ -505,6 +505,9 @@
   header{display:flex;align-items:center;gap:10px}
   .wrap.compact-header,.wrap.mobile.compact-header{padding-top:0}
   .compact-header header{display:none}
+  .people-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .people-heading .sec{margin:0 2px}
+  .people-heading .hours{margin-inline-start:auto}
   .compact-header .mapbox > .hours{position:absolute;top:106px;right:10px;z-index:4}
   .back{all:unset;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.06);border:1px solid rgba(79,209,255,.3);color:#4fd1ff;flex:0 0 auto}
   .ttl{flex:1;display:flex;align-items:center;gap:8px;font-size:20px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;min-width:0}
@@ -773,8 +776,8 @@
       if (!r) return;
       const compact = this._config.hide_header === true;
       r.querySelector('.wrap').classList.toggle('compact-header', compact);
-      const hours = r.querySelector('.hours');
-      const parent = r.querySelector(compact ? '.mapbox' : 'header');
+      const hours = this._hoursControl ??= r.querySelector('.hours');
+      const parent = compact ? (r.querySelector('.people-heading') || r.querySelector('.mapbox')) : r.querySelector('header');
       if (hours.parentElement !== parent) parent.append(hours);
     }
 
@@ -1955,6 +1958,7 @@
       const k = this._form.kind;
       side.innerHTML = k === 'alert' ? this._alertFormHtml() : k === 'fladd' ? this._flAddFormHtml() : k === 'fllink' ? this._flLinkHtml()
         : k === 'access' ? this._accessFormHtml() : k === 'acclist' ? this._accListHtml() : k === 'source' ? this._sourceFormHtml() : k === 'srcwarn' ? this._srcWarnHtml() : k === 'fmlink' ? this._fmLinkHtml() : this._placeFormHtml();
+      this._layoutHeader();
       this._drawPreview();
     }
 
@@ -2347,13 +2351,14 @@
       else {
         const admin = this._isAdmin();
         if (this._flash && !this._flashT) this._flashT = setTimeout(() => { this._flash = null; this._flashT = null; this._sig = ''; this._update(); }, 10000);
-        side.innerHTML = `<div class="sec">${tr('People')}</div>${this._peopleHtml()}${admin ? this._hiddenHtml() : ''}`
+        side.innerHTML = `<div class="people-heading"><div class="sec">${tr('People')}</div></div>${this._peopleHtml()}${admin ? this._hiddenHtml() : ''}`
           + (this._flash ? `<div class="msg">${esc(this._flash)}</div>` : '')
           + (admin ? `<div class="sech"><div class="sec">${tr('My alerts')}</div><button class="btn small ghost" data-act="new-alert">${tr('+ New alert')}</button></div>${this._rulesHtml('mine')}` : '')
           + (admin && this._rulesHtml('others') ? `<div class="sec">${tr("Other parents' alerts")}</div>${this._rulesHtml('others')}<div class="hint">${tr('Tap “Get these too” to also get an alert on your phone. You can stop any time.')}</div>` : '')
           + `<div class="sech"><div class="sec">${tr('Saved places')}</div>${admin ? `<button class="btn small ghost" data-act="new-place">${tr('+ Add place')}</button>` : ''}</div>${this._placesHtml()}`
           + (admin && this._flOk ? this._phonesHtml() : '');
       }
+      this._layoutHeader();
     }
 
     _peopleHtml() {
