@@ -249,3 +249,11 @@ Family Locator is free and always will be. **If you'd like to support this proje
 <p align="center">
   <a href="https://www.paypal.me/sjock2006"><img src="https://img.shields.io/badge/Support%20on-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Support on PayPal"></a>
 </p>
+
+To hide the Family Locator title and back button on a dashboard card (keeping
+the time range as an overlay on the map), add this to its card configuration:
+
+```yaml
+type: custom:people-map-card
+hide_header: true
+```

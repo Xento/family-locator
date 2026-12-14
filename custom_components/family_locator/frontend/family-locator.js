@@ -503,6 +503,9 @@
   .wrap{height:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:14px 16px 30px;color:#e8f4ff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     background:radial-gradient(1200px 600px at 85% -10%,rgba(40,120,200,.28),transparent 60%),radial-gradient(900px 500px at -10% 110%,rgba(120,60,220,.22),transparent 60%),#070d18}
   header{display:flex;align-items:center;gap:10px}
+  .wrap.compact-header,.wrap.mobile.compact-header{padding-top:0}
+  .compact-header header{display:none}
+  .compact-header .mapbox > .hours{position:absolute;top:106px;right:10px;z-index:4}
   .back{all:unset;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.06);border:1px solid rgba(79,209,255,.3);color:#4fd1ff;flex:0 0 auto}
   .ttl{flex:1;display:flex;align-items:center;gap:8px;font-size:20px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;min-width:0}
   .ttl span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -694,6 +697,7 @@
       this._stopWatch();
       this._follow = false;
       this._config = Object.assign({ hours: 24 }, c || {});
+      this._layoutHeader();
       this._hours = Number(this._config.hours) || 24;
       let m = null;
       try { m = localStorage.getItem('familyLocator.mode'); } catch (e) { m = null; }
@@ -764,13 +768,23 @@
       }
     }
 
+    _layoutHeader() {
+      const r = this._root;
+      if (!r) return;
+      const compact = this._config.hide_header === true;
+      r.querySelector('.wrap').classList.toggle('compact-header', compact);
+      const hours = r.querySelector('.hours');
+      const parent = r.querySelector(compact ? '.mapbox' : 'header');
+      if (hours.parentElement !== parent) parent.append(hours);
+    }
+
     _init() {
       this._root = this.attachShadow({ mode: 'open' });
       this._lang = I18N.lang;
       const mobile = this._stacked();
       const modes = [['map', 'mdi:map', tr('Map')], ['sat', 'mdi:satellite-variant', tr('Satellite')], ['3d', 'mdi:city-variant-outline', tr('3D')]];
       this._root.innerHTML = `<link rel="stylesheet" href="${ML_CSS}"><style>${PM_CSS}</style>
-        <div class="wrap ${mobile ? 'mobile' : ''} ${this._lite() ? 'lite' : ''} ${this._config.map_only ? 'maponly' : ''}">
+        <div class="wrap ${mobile ? 'mobile' : ''} ${this._lite() ? 'lite' : ''} ${this._config.map_only ? 'maponly' : ''} ${this._config.hide_header === true ? 'compact-header' : ''}">
           <header>
             <button class="back" title="${tr('Back')}"><ha-icon icon="mdi:chevron-left"></ha-icon></button>
             <div class="ttl"><ha-icon icon="mdi:radar"></ha-icon><span class="ttlt">${esc(this._config.title || tr('Family Locator'))}</span></div>
@@ -789,6 +803,7 @@
           </div>
         </div>`;
       const r = this._root;
+      this._layoutHeader();
       // Tap = pointerup on touch screens (some wall-display browsers drop the click); ignore the click that follows.
       const bk = r.querySelector('.back');
       const fireBack = () => { const t = Date.now(); if (t - (this._bkAt || 0) < 600) return; this._bkAt = t; this._goBack(); };
