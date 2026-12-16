@@ -328,7 +328,7 @@
     return e && e.platform === 'mobile_app' ? v : null;
   };
   // Personal settings, per Home Assistant login (the ⋮ menu → Settings). 'auto' = follow Home Assistant / the card.
-  const PREF_DEFAULT = { units: 'auto', allMove: false, speedGradient: true, cDrive: '#4fd1ff', cWalk: '#ffffff', open: 'everyone', map: 'auto', clock: 'auto', lang: 'auto', holiday: true, holidayIntro: false, openAlerts: false, openPlaces: false };
+  const PREF_DEFAULT = { units: 'auto', allMove: false, speedZones: null, speedGradient: true, cDrive: '#4fd1ff', cWalk: '#ffffff', open: 'everyone', map: 'auto', clock: 'auto', lang: 'auto', holiday: true, holidayIntro: false, openAlerts: false, openPlaces: false };
   const PREF = Object.assign({}, PREF_DEFAULT);
   // Holiday decorations: December 1 to 26, every year, by the phone's own date. Nothing to release or undo.
   const HOLIDAY_SEASON = (d = new Date()) => d.getMonth() === 11 && d.getDate() <= 26;
@@ -514,7 +514,29 @@
   function formatRouteSpeed(kmh) {
     return (U.metric ? kmh : kmh / KM).toLocaleString(LOC(), { maximumFractionDigits: 1 });
   }
-  function routeScale(groups) {
+  function parseZones(value) {
+    if (value == null || value === false || String(value).trim() === '') return [];
+    const limits = String(value).trim().split(/[,; ]+/).map(Number);
+    return limits.length === 4 && limits.every((n,i) => Number.isInteger(n) && n > 0 && n <= 999 && (!i || n > limits[i-1])) ? limits : null;
+  }
+  function cardZones(config) {
+    const value = PREF.speedZones ?? config.speed_zones_kmh ?? [];
+    return parseZones(value) || [];
+  }
+  function routeScale(groups, limits = []) {
+    if (limits.length) {
+      const colors = ['#16bf66','#facc15','#ff851b','#ef3038','#a855f7'];
+      const color = p => {
+        if (!Number.isFinite(p.spd) || p.spd < 0) return '#94a3b8';
+        const i = limits.findIndex(n => p.spd * 3.6 <= n + 1e-9);
+        return colors[i < 0 ? 4 : i];
+      };
+      const labels = limits.map(n => '≤ ' + formatRouteSpeed(n));
+      labels.push('> ' + formatRouteSpeed(limits[3]), esc(tr('No speed data')));
+      const legend = spdU() + labels.map((v,i) => '<div><span style="color:'+(colors[i] || '#94a3b8')+'">●</span> '+v+'</div>').join('');
+      return {color,legend};
+    }
+
     let max = 0;
     for (const pts of groups) for (const p of pts)
       if (Number.isFinite(p.spd)) max = Math.max(max, p.spd * 3.6);
@@ -1562,6 +1584,7 @@
         ${row(tr('Holiday decorations'), tr('December 1 to 26: Christmas lights around the map, Santa hats, and a sleigh for whoever is driving.'), `<input type="checkbox" data-pref="holiday" ${PREF.holiday !== false ? 'checked' : ''}>`)}
         ${row(tr('Show all movement'), tr('Draw every saved point as a line, walks included, not just trips. Handy for retracing steps.'), `<input type="checkbox" data-pref="allMove" ${PREF.allMove ? 'checked' : ''}>`)}
         ${row(tr('Colour routes by speed'), '', `<input type="checkbox" data-pref="speedGradient" ${PREF.speedGradient ? 'checked' : ''}>`)}
+        ${row(tr('Driving')+' · km/h', '🟢 🟡 🟠 🔴 → 🟣<br>30, 55, 80, 130', `<input type="text" style="width:125px;padding:7px;border-radius:6px" data-pref="speedZones" aria-label="km/h" placeholder="${esc(tr('Automatic'))}" value="${cardZones(this._config).join(', ')}">`)}
         ${row(tr('Driving line colour'), '', `<input type="color" data-pref="cDrive" value="${esc(PREF.cDrive)}">`)}
         ${row(tr('Walking line colour'), '', `<input type="color" data-pref="cWalk" value="${esc(PREF.cWalk)}">`)}
         ${row(tr('Open on'), tr('Who the map shows when you open it.'), sel('open', [['everyone', tr('Everyone')], ...people]))}
@@ -1784,7 +1807,8 @@
       const showTrail = !trip && this._person && (!this._follow || this._followTrail) && this._canHist(this._person);
       const historyTrips = showTrail ? (this._hist[this._person]?.trips || []) : [];
       const visibleTrips = this._follow ? historyTrips.filter(t=>t.live) : historyTrips;
-      let scale = routeScale(trip ? [trip.pts] : PREF.allMove ? [] : visibleTrips.map(t=>t.pts));
+      const limits = cardZones(this._config);
+      let scale = routeScale(trip ? [trip.pts] : PREF.allMove ? [] : visibleTrips.map(t=>t.pts), limits);
       if (showTrail && PREF.allMove && !(this._follow && !this._followTrail)) {
         // Show all movement (#32): every saved point, driving and walking in their own colours.
         const rec = this._hist[this._person];
@@ -1793,7 +1817,7 @@
         if (a && a.latitude != null && !(this._range && this._range.pid === this._person)) pts.push({ t: Date.now(), lat: +a.latitude, lon: +a.longitude, spd: null });
         let cur = null;
         const lab = labelMotion(pts);   // stop-and-go traffic stays a drive (same rules as the status)
-        scale = routeScale([pts.filter((p,i)=>i && (lab[i]==='drive'||lab[i]==='drive_stopped'))]);
+        scale = routeScale([pts.filter((p,i)=>i && (lab[i]==='drive'||lab[i]==='drive_stopped'))], limits);
         const flush = () => { if (cur && cur.coordinates.length > 1) trail.push({ type: 'Feature', properties: { color: cur.color, kind: cur.kind, kmh: cur.kmh, fixTime: cur.fixTime }, geometry: { type: 'LineString', coordinates: cur.coordinates } }); };
         for (let i = 1; i < pts.length; i++) {
           const q = pts[i - 1], p = pts[i];
@@ -2830,7 +2854,12 @@
       if (t.dataset && t.dataset.pref) {
         if (e.type === 'input' && t.type !== 'color') return;
         const k = t.dataset.pref;
-        PREF[k] = t.type === 'checkbox' ? t.checked : t.value;
+        if (k === 'speedZones') {
+          const values = parseZones(t.value);
+          t.setCustomValidity(values ? '' : '0 < 🟢 < 🟡 < 🟠 < 🔴 ≤ 999 km/h');
+          if (!values) { t.reportValidity(); return; }
+          PREF[k] = values.join(',');
+        } else PREF[k] = t.type === 'checkbox' ? t.checked : t.value;
         this._savePrefs();
         if (e.type === 'input') {
           // Dragging in a colour picker: show it on the map as it changes, but keep the picker open.
