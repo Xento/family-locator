@@ -550,7 +550,7 @@
           const px=a.x+t*dx, py=a.y+t*dy, d=(x-px)**2+(y-py)**2;
           if(d<best) {
             best=d;
-            hit={pos:map.unproject([px,py]),speed:f.properties.kmh};
+            hit={pos:map.unproject([px,py]),speed:f.properties.kmh,time:f.properties.fixTime};
           }
         }
       }
@@ -572,9 +572,9 @@
     for(let i=1;i<line.length;i++) {
       const mid=(path[i-1]+path[i])/2;
       while(j<pts.length-1 && raw[j]*ratio<mid) j++;
-      const color=roadColor(pts[j]), kmh=roadSpeed(pts[j]);
-      if(!last || color!==last.properties.color || kmh!==last.properties.kmh) {
-        last={type:'Feature',properties:{color,kmh,kind:'drive'},geometry:{type:'LineString',coordinates:[line[i-1]]}};
+      const color=roadColor(pts[j]), kmh=roadSpeed(pts[j]), fixTime=pts[j].t;
+      if(!last || color!==last.properties.color || kmh!==last.properties.kmh || fixTime!==last.properties.fixTime) {
+        last={type:'Feature',properties:{color,kmh,fixTime,kind:'drive'},geometry:{type:'LineString',coordinates:[line[i-1]]}};
         out.push(last);
       }
       last.geometry.coordinates.push(line[i]);
@@ -1687,6 +1687,7 @@
             const badge = document.createElement('strong');
             badge.style.cssText = 'color:#102137;background:white;font:700 15px/1.5 sans-serif;padding:0 10px';
             badge.textContent = hit.speed >= 0 ? formatRouteSpeed(hit.speed)+' '+spdU() : tr('No speed data');
+            if (Number.isFinite(hit.time)) badge.textContent += ' · ' + fmtTime(hit.time);
             this._roadPopup = new ml.Popup({offset:6,closeOnClick:false,closeButton:false})
               .setLngLat(hit.pos).setDOMContent(badge).addTo(map);
           });
@@ -1793,7 +1794,7 @@
         let cur = null;
         const lab = labelMotion(pts);   // stop-and-go traffic stays a drive (same rules as the status)
         scale = routeScale([pts.filter((p,i)=>i && (lab[i]==='drive'||lab[i]==='drive_stopped'))]);
-        const flush = () => { if (cur && cur.coordinates.length > 1) trail.push({ type: 'Feature', properties: { color: cur.color, kind: cur.kind, kmh: cur.kmh }, geometry: { type: 'LineString', coordinates: cur.coordinates } }); };
+        const flush = () => { if (cur && cur.coordinates.length > 1) trail.push({ type: 'Feature', properties: { color: cur.color, kind: cur.kind, kmh: cur.kmh, fixTime: cur.fixTime }, geometry: { type: 'LineString', coordinates: cur.coordinates } }); };
         for (let i = 1; i < pts.length; i++) {
           const q = pts[i - 1], p = pts[i];
           const dt = (p.t - q.t) / 3600e3, d = mi(q, p);
@@ -1801,7 +1802,7 @@
           const kind = lab[i] === 'drive' || lab[i] === 'drive_stopped' ? 'drive' : 'walk';
           const color = kind === 'drive' ? (PREF.speedGradient ? scale.color(p) : PREF.cDrive) : PREF.cWalk;
           const kmh = kind === 'drive' ? roadSpeed(p) : -1;
-          if (!cur || cur.kind !== kind || cur.color !== color || cur.kmh !== kmh) { flush(); cur = { kind, color, kmh, coordinates: [[q.lon, q.lat]] }; }
+          if (!cur || cur.kind !== kind || cur.color !== color || cur.kmh !== kmh || (kind === 'drive' && cur.fixTime !== p.t)) { flush(); cur = { kind, color, kmh, fixTime: p.t, coordinates: [[q.lon, q.lat]] }; }
           cur.coordinates.push([p.lon, p.lat]);
         }
         flush();
