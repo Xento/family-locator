@@ -533,7 +533,7 @@
       };
       const labels = limits.map(n => '≤ ' + formatRouteSpeed(n));
       labels.push('> ' + formatRouteSpeed(limits[3]), esc(tr('No speed data')));
-      const legend = spdU() + labels.map((v,i) => '<div><span style="color:'+(colors[i] || '#94a3b8')+'">●</span> '+v+'</div>').join('');
+      const legend = spdU() + '<div style="display:grid;grid-template-columns:repeat(2,max-content);grid-template-rows:repeat(3,auto);grid-auto-flow:column;column-gap:10px;line-height:1.4;white-space:nowrap">' + labels.map((v,i) => '<div><span style="color:'+(colors[i] || '#94a3b8')+'">●</span> '+v+'</div>').join('') + '</div>';
       return {color,legend};
     }
 
