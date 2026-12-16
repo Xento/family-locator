@@ -328,7 +328,7 @@
     return e && e.platform === 'mobile_app' ? v : null;
   };
   // Personal settings, per Home Assistant login (the ⋮ menu → Settings). 'auto' = follow Home Assistant / the card.
-  const PREF_DEFAULT = { units: 'auto', allMove: false, cDrive: '#4fd1ff', cWalk: '#ffffff', open: 'everyone', map: 'auto', clock: 'auto', lang: 'auto', holiday: true, holidayIntro: false, openAlerts: false, openPlaces: false };
+  const PREF_DEFAULT = { units: 'auto', allMove: false, speedGradient: true, cDrive: '#4fd1ff', cWalk: '#ffffff', open: 'everyone', map: 'auto', clock: 'auto', lang: 'auto', holiday: true, holidayIntro: false, openAlerts: false, openPlaces: false };
   const PREF = Object.assign({}, PREF_DEFAULT);
   // Holiday decorations: December 1 to 26, every year, by the phone's own date. Nothing to release or undo.
   const HOLIDAY_SEASON = (d = new Date()) => d.getMonth() === 11 && d.getDate() <= 26;
@@ -509,6 +509,77 @@
     // Most readings implausible: the tracker isn't reporting in m/s, so ignore its speeds.
     if (ok.length < rep.length * 0.7) return Math.max(vCalc, avgMph);
     return Math.max(avgMph, ok.reduce((m, v) => Math.max(m, v), 0));
+  }
+
+  function formatRouteSpeed(kmh) {
+    return (U.metric ? kmh : kmh / KM).toLocaleString(LOC(), { maximumFractionDigits: 1 });
+  }
+  function routeScale(groups) {
+    let max = 0;
+    for (const pts of groups) for (const p of pts)
+      if (Number.isFinite(p.spd)) max = Math.max(max, p.spd * 3.6);
+    const fmt = formatRouteSpeed;
+    const stops = [[22,191,102],[250,204,21],[255,133,27],[239,48,56]];
+    const rgb = channels => 'rgb('+channels.join(',')+')';
+    function color(p) {
+      if (!Number.isFinite(p.spd) || p.spd < 0) return '#94a3b8';
+      const x = max ? Math.min(3,3*(p.spd*3.6/max)) : 0;
+      const i = Math.min(2,Math.floor(x));
+      return rgb(stops[i].map((v,k)=>Math.round(v+(stops[i+1][k]-v)*(x-i))));
+    }
+    const bar = max ? 'linear-gradient(90deg,'+stops.map(rgb).join(',')+')' : rgb(stops[0]);
+    const labels = max ? [0,max/2,max].map(v=>'<span>'+fmt(v)+'</span>').join('') : '0';
+    const legend = spdU()+'<div style="width:136px;height:7px;border-radius:4px;background:'+bar+'"></div>'
+      + '<div style="display:flex;justify-content:space-between">'+labels+'</div>'
+      + '<span style="color:#94a3b8">●</span> '+esc(tr('No speed data'));
+    return {legend,color};
+  }
+  function roadSpeed(p) {
+    return Number.isFinite(p.spd) && p.spd >= 0 ? p.spd * 3.6 : -1;
+  }
+  function nearestRoad(map,{x,y}) {
+    const features=map.queryRenderedFeatures([[x-12,y-12],[x+12,y+12]],{layers:['trip-line','trail']});
+    let best=144.001, hit=null;
+    for(const f of features) {
+      if(f.properties.kind!=='drive') continue;
+      const g=f.geometry;
+      for(const line of g.type==='MultiLineString'?g.coordinates:[g.coordinates]) {
+        for(let i=1;i<line.length;i++) {
+          const a=map.project(line[i-1]), b=map.project(line[i]), dx=b.x-a.x, dy=b.y-a.y;
+          const t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1)));
+          const px=a.x+t*dx, py=a.y+t*dy, d=(x-px)**2+(y-py)**2;
+          if(d<best) {
+            best=d;
+            hit={pos:map.unproject([px,py]),speed:f.properties.kmh};
+          }
+        }
+      }
+    }
+    return hit;
+  }
+  function speedLines(pts,line,roadColor) {
+    if (pts.length < 2 || line.length < 2) return [];
+    // Match snapped geometry to fixes by cumulative distance, not vertex count.
+    function distances(a) {
+      const d = [0];
+      for(let i=1;i<a.length;i++) d.push(d[i-1]+mi(a[i-1],a[i]));
+      return d;
+    }
+    const raw = distances(pts), path = distances(line.map(([lon,lat])=>({lon,lat})));
+    const ratio = path[path.length-1] / (raw[raw.length-1] || 1);
+    const out = [];
+    let j=1, last;
+    for(let i=1;i<line.length;i++) {
+      const mid=(path[i-1]+path[i])/2;
+      while(j<pts.length-1 && raw[j]*ratio<mid) j++;
+      const color=roadColor(pts[j]), kmh=roadSpeed(pts[j]);
+      if(!last || color!==last.properties.color || kmh!==last.properties.kmh) {
+        last={type:'Feature',properties:{color,kmh,kind:'drive'},geometry:{type:'LineString',coordinates:[line[i-1]]}};
+        out.push(last);
+      }
+      last.geometry.coordinates.push(line[i]);
+    }
+    return out;
   }
 
   // Stops = stayed within ~200 m for 8+ minutes. Trips = the movement between stops.
@@ -1490,6 +1561,7 @@
         ${row(tr('Units'), tr('Automatic uses the units your Home Assistant is set to.'), sel('units', [['auto', tr('Automatic')], ['imperial', tr('Miles and mph')], ['metric', tr('Kilometres and km/h')]]))}
         ${row(tr('Holiday decorations'), tr('December 1 to 26: Christmas lights around the map, Santa hats, and a sleigh for whoever is driving.'), `<input type="checkbox" data-pref="holiday" ${PREF.holiday !== false ? 'checked' : ''}>`)}
         ${row(tr('Show all movement'), tr('Draw every saved point as a line, walks included, not just trips. Handy for retracing steps.'), `<input type="checkbox" data-pref="allMove" ${PREF.allMove ? 'checked' : ''}>`)}
+        ${row(tr('Colour routes by speed'), '', `<input type="checkbox" data-pref="speedGradient" ${PREF.speedGradient ? 'checked' : ''}>`)}
         ${row(tr('Driving line colour'), '', `<input type="color" data-pref="cDrive" value="${esc(PREF.cDrive)}">`)}
         ${row(tr('Walking line colour'), '', `<input type="color" data-pref="cWalk" value="${esc(PREF.cWalk)}">`)}
         ${row(tr('Open on'), tr('Who the map shows when you open it.'), sel('open', [['everyone', tr('Everyone')], ...people]))}
@@ -1608,6 +1680,16 @@
           map.addLayer({ id: 'trip-line', type: 'line', source: 'trip', layout: lay, paint: { 'line-color': ['get', 'color'], 'line-width': 5 } });
           map.addSource('filled', { type: 'geojson', data: EMPTY });
           map.addLayer({ id: 'filled-line', type: 'line', source: 'filled', layout: lay, paint: { 'line-color': '#ffffff', 'line-width': 3, 'line-dasharray': [0.5, 2], 'line-opacity': 0.95 } });
+          map.on('click', e => {
+            this._roadPopup?.remove();
+            const hit = nearestRoad(map,e.point);
+            if (!hit) return;
+            const badge = document.createElement('strong');
+            badge.style.cssText = 'color:#102137;background:white;font:700 15px/1.5 sans-serif;padding:0 10px';
+            badge.textContent = hit.speed >= 0 ? formatRouteSpeed(hit.speed)+' '+spdU() : tr('No speed data');
+            this._roadPopup = new ml.Popup({offset:6,closeOnClick:false,closeButton:false})
+              .setLngLat(hit.pos).setDOMContent(badge).addTo(map);
+          });
           this._mapReady = true;
           this._applyMode(false);
           this._draw(true);
@@ -1699,6 +1781,9 @@
       const trip = dsel ? dsel.trip : this._selTrip();
       const trail = [];
       const showTrail = !trip && this._person && (!this._follow || this._followTrail) && this._canHist(this._person);
+      const historyTrips = showTrail ? (this._hist[this._person]?.trips || []) : [];
+      const visibleTrips = this._follow ? historyTrips.filter(t=>t.live) : historyTrips;
+      let scale = routeScale(trip ? [trip.pts] : PREF.allMove ? [] : visibleTrips.map(t=>t.pts));
       if (showTrail && PREF.allMove && !(this._follow && !this._followTrail)) {
         // Show all movement (#32): every saved point, driving and walking in their own colours.
         const rec = this._hist[this._person];
@@ -1707,13 +1792,16 @@
         if (a && a.latitude != null && !(this._range && this._range.pid === this._person)) pts.push({ t: Date.now(), lat: +a.latitude, lon: +a.longitude, spd: null });
         let cur = null;
         const lab = labelMotion(pts);   // stop-and-go traffic stays a drive (same rules as the status)
-        const flush = () => { if (cur && cur.coordinates.length > 1) trail.push({ type: 'Feature', properties: { color: cur.kind === 'drive' ? PREF.cDrive : PREF.cWalk, kind: cur.kind }, geometry: { type: 'LineString', coordinates: cur.coordinates } }); };
+        scale = routeScale([pts.filter((p,i)=>i && (lab[i]==='drive'||lab[i]==='drive_stopped'))]);
+        const flush = () => { if (cur && cur.coordinates.length > 1) trail.push({ type: 'Feature', properties: { color: cur.color, kind: cur.kind, kmh: cur.kmh }, geometry: { type: 'LineString', coordinates: cur.coordinates } }); };
         for (let i = 1; i < pts.length; i++) {
           const q = pts[i - 1], p = pts[i];
           const dt = (p.t - q.t) / 3600e3, d = mi(q, p);
           if (dt * 60 > 30 && d > 1) { flush(); cur = null; continue; }   // a long gap far apart: don't draw a straight line across town
           const kind = lab[i] === 'drive' || lab[i] === 'drive_stopped' ? 'drive' : 'walk';
-          if (!cur || cur.kind !== kind) { flush(); cur = { kind, coordinates: [[q.lon, q.lat]] }; }
+          const color = kind === 'drive' ? (PREF.speedGradient ? scale.color(p) : PREF.cDrive) : PREF.cWalk;
+          const kmh = kind === 'drive' ? roadSpeed(p) : -1;
+          if (!cur || cur.kind !== kind || cur.color !== color || cur.kmh !== kmh) { flush(); cur = { kind, color, kmh, coordinates: [[q.lon, q.lat]] }; }
           cur.coordinates.push([p.lon, p.lat]);
         }
         flush();
@@ -1723,10 +1811,10 @@
           const a = h.states[pid] && h.states[pid].attributes;
           const color = this._color(pid);
           if (rec && rec.trips && rec.trips.length) {
-            for (const t of (this._follow ? rec.trips.filter((x) => x.live) : rec.trips)) {
+            for (const t of visibleTrips) {
               const line = (t.snap || t.pts.map((p) => [p.lon, p.lat])).slice();
               if (t.live && a && a.latitude != null) line.push([+a.longitude, +a.latitude]);
-              if (line.length > 1) trail.push({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: line } });
+              trail.push(...speedLines(t.pts,line,PREF.speedGradient ? scale.color : () => color));
             }
           } else {
             const pts = (rec && rec.pts ? rec.pts : []).slice();
@@ -1737,7 +1825,24 @@
       }
       map.getSource('trails').setData({ type: 'FeatureCollection', features: trail });
       this._playSync(trip);
-      map.getSource('trip').setData(trip ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { color: this._color(dsel ? dsel.pid : this._person) }, geometry: { type: 'LineString', coordinates: trip.snap || trip.pts.map((p) => [p.lon, p.lat]) } }] } : EMPTY);
+      const roadContext = [dsel ? dsel.pid : this._person,trip?.pts[0]?.t,showTrail,this._range?.start,this._range?.end,I18N.lang,spdU()].join(':');
+      if (this._roadContext !== roadContext) this._roadPopup?.remove();
+      this._roadContext = roadContext;
+      const roads = trip ? speedLines(trip.pts,trip.snap || trip.pts.map(p=>[p.lon,p.lat]),PREF.speedGradient ? scale.color : () => this._color(dsel ? dsel.pid : this._person)) : [];
+      map.getSource('trip').setData({type:'FeatureCollection',features:roads});
+      const box = map.getContainer();
+      let key = box.querySelector('.road-key');
+      if (!key) {
+        key = document.createElement('div');
+        key.className = 'road-key';
+        key.style.cssText = 'position:absolute;top:10px;left:54px;z-index:2;background:#081220ed;color:white;border-radius:10px;padding:6px 8px;font:600 11px/1.6 sans-serif;pointer-events:none';
+        box.appendChild(key);
+      }
+      if (key.dataset.scale !== scale.legend) {
+        key.dataset.scale = scale.legend;
+        key.innerHTML = scale.legend;
+      }
+      key.hidden = !PREF.speedGradient || (!roads.length && !trail.some(f=>f.properties.kind==='drive'));
       const fpts = trip ? trip.pts : showTrail && this._hist[this._person] ? this._hist[this._person].pts || [] : [];
       const fsegs = [];
       for (let i = 1; i < fpts.length; i++) if (fpts[i].bf) fsegs.push([[fpts[i - 1].lon, fpts[i - 1].lat], [fpts[i].lon, fpts[i].lat]]);
@@ -3802,7 +3907,7 @@
           <div class="hint">${tr('Every saved point is drawn on the map: driving and walking in their own colours. Pick a time to look back at.')}</div>
           <div class="rg"><label>${tr('From')}<input type="datetime-local" name="rgfrom" value="${loc(f)}"></label><label>${tr('To')}<input type="datetime-local" name="rgto" value="${loc(t)}"></label></div>
           <div class="row"><button class="btn small" data-act="range-show">${tr('Show this time')}</button>${rg ? `<button class="btn small ghost" data-act="range-clear">${tr('Back to {range}', { range: tr({ 24: 'last 24 hours', 72: 'last 3 days', 168: 'last 7 days' }[this._hours] || 'last 24 hours') })}</button>` : ''}<button class="btn small ghost" data-act="move-off">${tr('Trips only')}</button></div>
-          <div class="legend"><span><i style="background:${esc(PREF.cDrive)}"></i>${tr('Driving')}</span><span><i style="background:${esc(PREF.cWalk)};box-shadow:0 0 0 2px #07101d inset"></i>${tr('Walking')}</span></div></div>`;
+          <div class="legend"><span><i style="background:${PREF.speedGradient ? "linear-gradient(90deg,#16bf66,#facc15,#ff851b,#ef3038)" : esc(PREF.cDrive)}"></i>${tr('Driving')}</span><span><i style="background:${esc(PREF.cWalk)};box-shadow:0 0 0 2px #07101d inset"></i>${tr('Walking')}</span></div></div>`;
       } else if (this._trk(pid)) {
         html += `<div class="row"><button class="btn small ghost" data-act="move-on"><ha-icon icon="mdi:map-marker-path"></ha-icon>${tr('Show all movement')}</button></div>`;
       }
