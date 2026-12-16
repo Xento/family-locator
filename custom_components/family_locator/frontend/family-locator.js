@@ -1691,8 +1691,8 @@
         map.on('load', () => {
           const lay = { 'line-join': 'round', 'line-cap': 'round' };
           map.addSource('zones', { type: 'geojson', data: EMPTY });
-          map.addSource('trails', { type: 'geojson', data: EMPTY });
-          map.addSource('trip', { type: 'geojson', data: EMPTY });
+          map.addSource('trails', { type: 'geojson', data: EMPTY, tolerance: 0 });
+          map.addSource('trip', { type: 'geojson', data: EMPTY, tolerance: 0 });
           map.addLayer({ id: 'zone-fill', type: 'fill', source: 'zones', paint: { 'fill-color': '#4fd1ff', 'fill-opacity': 0.12 } });
           map.addLayer({ id: 'zone-line', type: 'line', source: 'zones', paint: { 'line-color': '#4fd1ff', 'line-width': 1.6, 'line-opacity': 0.8, 'line-dasharray': [2, 2] } });
           map.addLayer({ id: 'trail-glow', type: 'line', source: 'trails', layout: lay, paint: { 'line-color': ['get', 'color'], 'line-width': 12, 'line-blur': 8, 'line-opacity': 0.35 } });
