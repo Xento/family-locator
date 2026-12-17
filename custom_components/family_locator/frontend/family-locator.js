@@ -923,6 +923,15 @@
   .mapnote.show{display:block}
   .tripcard{position:absolute;left:10px;right:10px;bottom:10px;z-index:4;display:none;padding:12px 14px;border-radius:16px;background:rgba(8,18,32,.88);border:1px solid rgba(79,209,255,.45);backdrop-filter:blur(10px);box-shadow:0 0 20px rgba(0,0,0,.4)}
   .tripcard.show{display:block}
+  .tripcard:has(> .stats){padding:8px 10px 5px;border-radius:13px}
+  .tripcard:has(> .stats) .route.big{margin:0;gap:4px;font-size:14px;line-height:1.2;overflow-wrap:anywhere}
+  .tripcard:has(> .stats) .sub{margin-top:2px;padding-right:30px;font-size:11px}
+  .tripcard:has(> .stats) .tclose{top:4px;right:5px}
+  .tripcard:has(> .stats) .stats{margin-top:5px;gap:0;background:rgba(255,255,255,.05);border-radius:8px;padding:4px 0;grid-template-columns:repeat(4,minmax(0,1fr))}
+  .tripcard:has(> .stats) .stats div{padding:0 2px;background:none;border-radius:0;line-height:1.15;overflow-wrap:anywhere}
+  .tripcard:has(> .stats) .stats div+div{border-left:1px solid rgba(255,255,255,.12)}
+  .tripcard:has(> .stats) .stats b{font-size:14px}
+  .tripcard:has(> .stats) .stats span{display:block;font-size:10px;letter-spacing:0}
   .tclose{all:unset;position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;cursor:pointer;background:rgba(255,255,255,.08);color:#c5d6e6}
   .route{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;color:#e8f4ff;min-width:0;flex-wrap:wrap;margin-top:4px}
   .route ha-icon{--mdc-icon-size:16px;color:#7fa3c2}
