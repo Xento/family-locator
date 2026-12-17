@@ -15,4 +15,4 @@ speed_zones_kmh: [30, 55, 80, 130]
 
 ![Speed bands, a reading and compact trip statistics on a fictional route](../images/route-speed-demo.png)
 
-This example uses an artificial grid and invented readings, not a real trip.
+This example uses a fictional street map and invented readings, not a real trip.
